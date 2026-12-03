@@ -244,9 +244,16 @@ String buildXrayConfig(
       obs.add({'tag': 'block', 'protocol': 'blackhole'});
       cfg['outbounds'] = obs;
     }
+    // Компактный список (крупные рекламные сети и трекеры, ~30 КБ).
+    // Полный category-ads-all — ~150 000 доменов: ядро съедало на нём
+    // лишние ~20 МБ, и на iPhone система закрывала VPN.
     rules.add({
       'type': 'field',
-      'domain': ['geosite:category-ads-all'],
+      'domain': [
+        kHasAdsList
+            ? 'ext:$kBlockedListFile:nexus-ads'
+            : 'geosite:category-ads-all',
+      ],
       'outboundTag': 'block',
     });
   }
@@ -797,6 +804,10 @@ const _alwaysProxy = [
 /// Сборка на GitHub кладёт его рядом с гео-базами и ставит BLOCKED_DAT=true.
 const kBlockedListFile = 'nexus-blocked.dat';
 const kHasBlockedList = bool.fromEnvironment('BLOCKED_DAT');
+
+/// В том же файле — компактный список рекламы NEXUS-ADS
+/// (tool/add_ads_list.py, сборка ставит ADS_DAT=true).
+const kHasAdsList = bool.fromEnvironment('ADS_DAT');
 
 /// Дополнительно для «Только заблокированное»: сервисы, которые сами не
 /// пускают пользователей из России (в «Умном режиме» они и так идут

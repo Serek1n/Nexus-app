@@ -22,6 +22,8 @@ env:
   GEO_URL: https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download
   # Список заблокированных в России сайтов для режима «Только заблокированное».
   RF_URL: https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/latest/download
+  # Компактный список рекламы (category-ads-all из v2fly, ~30 КБ).
+  DLC_URL: https://github.com/v2fly/domain-list-community/releases/latest/download
   # Куда публиковать релизы и откуда приложение берёт обновления.
   # Для закрытого репозитория задайте переменную RELEASES_REPO (открытый репозиторий)
   # и секрет RELEASES_TOKEN — см. README.
@@ -160,6 +162,17 @@ jobs:
             echo "BLOCKED_DAT=false" >> "$GITHUB_ENV"
           fi
           rm -rf /tmp/rf
+          # Компактный список рекламы — в тот же файл (tool/add_ads_list.py).
+          ADS=false
+          if curl -fsSL --retry 4 --retry-all-errors --retry-delay 5 -o dlc.dat "$DLC_URL/dlc.dat" && curl -fsSL --retry 4 --retry-all-errors --retry-delay 5 -o dlc.sum "$DLC_URL/dlc.dat.sha256sum" \
+             && [ "$(cut -d' ' -f1 dlc.sum)" = "$(python3 -c 'import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' dlc.dat)" ] \
+             && python3 "$GITHUB_WORKSPACE/tool/add_ads_list.py" dlc.dat "$GITHUB_WORKSPACE/android/app/src/main/assets/nexus-blocked.dat"; then
+            ADS=true
+          else
+            echo "::warning::Компактный список рекламы не собран — блокировка по полному списку"
+          fi
+          rm -f dlc.dat dlc.sum
+          echo "ADS_DAT=$ADS" >> $GITHUB_ENV
 
       - name: Ключ подписи (если задан в секретах)
         env:
@@ -315,7 +328,7 @@ jobs:
         run: |
           VER=$(grep '^version:' pubspec.yaml | sed 's/version: //; s/+.*//')
           echo "VER=$VER" >> $GITHUB_ENV
-          COMMON="--release --obfuscate --split-debug-info=build/symbols --build-name=$VER --build-number=$BUILD --dart-define=UPDATE_REPO=$UPDATE_REPO --dart-define=APP_VERSION=$VER --dart-define=APP_BUILD=$BUILD --dart-define=UPDATE_PUBKEY=$UPDATE_PUBKEY --dart-define=RENEW_URL=$RENEW_URL --dart-define=APP_CHANNEL=$APP_CHANNEL --dart-define=BLOCKED_DAT=$BLOCKED_DAT"
+          COMMON="--release --obfuscate --split-debug-info=build/symbols --build-name=$VER --build-number=$BUILD --dart-define=UPDATE_REPO=$UPDATE_REPO --dart-define=APP_VERSION=$VER --dart-define=APP_BUILD=$BUILD --dart-define=UPDATE_PUBKEY=$UPDATE_PUBKEY --dart-define=RENEW_URL=$RENEW_URL --dart-define=APP_CHANNEL=$APP_CHANNEL --dart-define=BLOCKED_DAT=$BLOCKED_DAT --dart-define=ADS_DAT=$ADS_DAT"
           flutter build apk $COMMON --split-per-abi 2>&1 | tee -a ci.log
           flutter build apk $COMMON 2>&1 | tee -a ci.log
           mkdir -p dist
@@ -430,6 +443,22 @@ jobs:
           }
           Remove-Item rf-geosite.dat* -ErrorAction SilentlyContinue
           "BLOCKED_DAT=$blocked" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          # Компактный список рекламы — в тот же файл (tool/add_ads_list.py).
+          $ads = "false"
+          try {
+            Invoke-WebRequest "$env:DLC_URL/dlc.dat" -MaximumRetryCount 4 -RetryIntervalSec 5 -OutFile dlc.dat
+            Invoke-WebRequest "$env:DLC_URL/dlc.dat.sha256sum" -MaximumRetryCount 4 -RetryIntervalSec 5 -OutFile dlc.sum
+            $w = ((Get-Content dlc.sum -Raw).Trim() -split '\s+')[0].ToLower()
+            $g = (Get-FileHash dlc.dat -Algorithm SHA256).Hash.ToLower()
+            if ($w -ne $g) { throw "SHA-256 не совпал" }
+            python tool/add_ads_list.py dlc.dat nexus-blocked.dat
+            if ($LASTEXITCODE -ne 0) { throw "add_ads_list.py" }
+            $ads = "true"
+          } catch {
+            Write-Host "::warning::Компактный список рекламы не собран: $_"
+          }
+          Remove-Item dlc.dat, dlc.sum -ErrorAction SilentlyContinue
+          "ADS_DAT=$ads" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Сборка
         shell: bash
@@ -437,7 +466,7 @@ jobs:
           VER=$(grep '^version:' pubspec.yaml | sed 's/version: //; s/+.*//')
           flutter build windows --release --obfuscate --split-debug-info=build/symbols \
             --build-name=$VER --build-number=$BUILD \
-            --dart-define=UPDATE_REPO=$UPDATE_REPO --dart-define=APP_VERSION=$VER --dart-define=APP_BUILD=$BUILD --dart-define=UPDATE_PUBKEY=$UPDATE_PUBKEY --dart-define=RENEW_URL=$RENEW_URL --dart-define=APP_CHANNEL=$APP_CHANNEL --dart-define=CORE_SHA256=$CORE_SHA256 --dart-define=WINTUN_SHA256=$WINTUN_SHA256 --dart-define=BLOCKED_DAT=$BLOCKED_DAT
+            --dart-define=UPDATE_REPO=$UPDATE_REPO --dart-define=APP_VERSION=$VER --dart-define=APP_BUILD=$BUILD --dart-define=UPDATE_PUBKEY=$UPDATE_PUBKEY --dart-define=RENEW_URL=$RENEW_URL --dart-define=APP_CHANNEL=$APP_CHANNEL --dart-define=CORE_SHA256=$CORE_SHA256 --dart-define=WINTUN_SHA256=$WINTUN_SHA256 --dart-define=BLOCKED_DAT=$BLOCKED_DAT --dart-define=ADS_DAT=$ADS_DAT
 
       - name: Ядро Xray и гео-базы
         shell: pwsh
@@ -580,6 +609,17 @@ jobs:
           fi
           rm -f rf.dat rf.sum
           echo "BLOCKED_DAT=$BLOCKED" >> $GITHUB_ENV
+          # Компактный список рекламы — в тот же файл (tool/add_ads_list.py).
+          ADS=false
+          if curl -fsSL --retry 4 --retry-all-errors --retry-delay 5 -o dlc.dat "$DLC_URL/dlc.dat" && curl -fsSL --retry 4 --retry-all-errors --retry-delay 5 -o dlc.sum "$DLC_URL/dlc.dat.sha256sum" \
+             && [ "$(cut -d' ' -f1 dlc.sum)" = "$(python3 -c 'import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' dlc.dat)" ] \
+             && python3 "$GITHUB_WORKSPACE/tool/add_ads_list.py" dlc.dat nexus-blocked.dat; then
+            ADS=true
+          else
+            echo "::warning::Компактный список рекламы не собран — блокировка по полному списку"
+          fi
+          rm -f dlc.dat dlc.sum
+          echo "ADS_DAT=$ADS" >> $GITHUB_ENV
 
       - name: Сборка
         run: |
@@ -587,7 +627,7 @@ jobs:
           echo "VER=$VER" >> $GITHUB_ENV
           flutter build linux --release --obfuscate --split-debug-info=build/symbols \
             --build-name=$VER --build-number=$BUILD \
-            --dart-define=UPDATE_REPO=$UPDATE_REPO --dart-define=APP_VERSION=$VER --dart-define=APP_BUILD=$BUILD --dart-define=UPDATE_PUBKEY=$UPDATE_PUBKEY --dart-define=RENEW_URL=$RENEW_URL --dart-define=APP_CHANNEL=$APP_CHANNEL --dart-define=CORE_SHA256=$CORE_SHA256 --dart-define=BLOCKED_DAT=$BLOCKED_DAT
+            --dart-define=UPDATE_REPO=$UPDATE_REPO --dart-define=APP_VERSION=$VER --dart-define=APP_BUILD=$BUILD --dart-define=UPDATE_PUBKEY=$UPDATE_PUBKEY --dart-define=RENEW_URL=$RENEW_URL --dart-define=APP_CHANNEL=$APP_CHANNEL --dart-define=CORE_SHA256=$CORE_SHA256 --dart-define=BLOCKED_DAT=$BLOCKED_DAT --dart-define=ADS_DAT=$ADS_DAT
 
       - name: Ядро, гео-базы и архив
         run: |
@@ -751,6 +791,17 @@ jobs:
           fi
           rm -f rf.dat rf.sum
           echo "BLOCKED_DAT=$BLOCKED" >> $GITHUB_ENV
+          # Компактный список рекламы — в тот же файл (tool/add_ads_list.py).
+          ADS=false
+          if curl -fsSL --retry 4 --retry-all-errors --retry-delay 5 -o dlc.dat "$DLC_URL/dlc.dat" && curl -fsSL --retry 4 --retry-all-errors --retry-delay 5 -o dlc.sum "$DLC_URL/dlc.dat.sha256sum" \
+             && [ "$(cut -d' ' -f1 dlc.sum)" = "$(python3 -c 'import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' dlc.dat)" ] \
+             && python3 "$GITHUB_WORKSPACE/tool/add_ads_list.py" dlc.dat nexus-blocked.dat; then
+            ADS=true
+          else
+            echo "::warning::Компактный список рекламы не собран — блокировка по полному списку"
+          fi
+          rm -f dlc.dat dlc.sum
+          echo "ADS_DAT=$ADS" >> $GITHUB_ENV
 
       - name: Подпись ядра
         env:
@@ -786,7 +837,7 @@ jobs:
           echo "VER=$VER" >> $GITHUB_ENV
           flutter build macos --release --obfuscate --split-debug-info=build/symbols \
             --build-name=$VER --build-number=$BUILD \
-            --dart-define=UPDATE_REPO=$UPDATE_REPO --dart-define=APP_VERSION=$VER --dart-define=APP_BUILD=$BUILD --dart-define=UPDATE_PUBKEY=$UPDATE_PUBKEY --dart-define=RENEW_URL=$RENEW_URL --dart-define=APP_CHANNEL=$APP_CHANNEL --dart-define=CORE_SHA256=$CORE_SHA256 --dart-define=BLOCKED_DAT=$BLOCKED_DAT
+            --dart-define=UPDATE_REPO=$UPDATE_REPO --dart-define=APP_VERSION=$VER --dart-define=APP_BUILD=$BUILD --dart-define=UPDATE_PUBKEY=$UPDATE_PUBKEY --dart-define=RENEW_URL=$RENEW_URL --dart-define=APP_CHANNEL=$APP_CHANNEL --dart-define=CORE_SHA256=$CORE_SHA256 --dart-define=BLOCKED_DAT=$BLOCKED_DAT --dart-define=ADS_DAT=$ADS_DAT
 
       - name: Ядро, гео-базы, подпись приложения
         run: |
@@ -920,6 +971,17 @@ jobs:
           fi
           rm -f rf.dat rf.sum full-*.dat
           echo "BLOCKED_DAT=$BLOCKED" >> $GITHUB_ENV
+          # Компактный список рекламы — в тот же файл (tool/add_ads_list.py).
+          ADS=false
+          if curl -fsSL --retry 4 --retry-all-errors --retry-delay 5 -o dlc.dat "$DLC_URL/dlc.dat" && curl -fsSL --retry 4 --retry-all-errors --retry-delay 5 -o dlc.sum "$DLC_URL/dlc.dat.sha256sum" \
+             && [ "$(cut -d' ' -f1 dlc.sum)" = "$(python3 -c 'import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' dlc.dat)" ] \
+             && python3 "$GITHUB_WORKSPACE/tool/add_ads_list.py" dlc.dat ios/Runner/nexus-blocked.dat; then
+            ADS=true
+          else
+            echo "::warning::Компактный список рекламы не собран — блокировка по полному списку"
+          fi
+          rm -f dlc.dat dlc.sum
+          echo "ADS_DAT=$ADS" >> $GITHUB_ENV
 
       - name: Расширение NexusTunnel в проекте Xcode
         env:
@@ -947,7 +1009,7 @@ jobs:
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         run: |
           set -e
-          DEFS="--dart-define=APP_VERSION=$VER --dart-define=APP_BUILD=$BUILD --dart-define=RENEW_URL=$RENEW_URL --dart-define=APP_CHANNEL=$APP_CHANNEL --dart-define=BLOCKED_DAT=$BLOCKED_DAT"
+          DEFS="--dart-define=APP_VERSION=$VER --dart-define=APP_BUILD=$BUILD --dart-define=RENEW_URL=$RENEW_URL --dart-define=APP_CHANNEL=$APP_CHANNEL --dart-define=BLOCKED_DAT=$BLOCKED_DAT --dart-define=ADS_DAT=$ADS_DAT"
           if [ -z "$APPLE_TEAM_ID" ] || [ -z "$APPLE_API_KEY_P8" ]; then
             echo "::warning::Нет APPLE_TEAM_ID или ключа App Store Connect — iOS собирается без подписи (проверка, что всё компилируется)"
             flutter build ios --release --no-codesign --obfuscate --split-debug-info=build/symbols \

@@ -110,7 +110,9 @@ void main() {
     expect(
         rules.any((r) =>
             r['outboundTag'] == 'block' &&
-            (r['domain'] as List).contains('geosite:category-ads-all')),
+            (r['domain'] as List).contains(kHasAdsList
+                ? 'ext:$kBlockedListFile:nexus-ads'
+                : 'geosite:category-ads-all')),
         isTrue);
     expect(_out(c, 'block')['protocol'], 'blackhole');
   });
