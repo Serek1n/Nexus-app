@@ -5,7 +5,7 @@ import 'l10n.dart';
 import 'ui/theme.dart';
 
 /// Текущая версия приложения (передаётся сборкой).
-const appVersion = String.fromEnvironment('APP_VERSION', defaultValue: '2.5.3');
+const appVersion = String.fromEnvironment('APP_VERSION', defaultValue: '2.5.4');
 
 /// Сборка из ветки beta (передаётся сборкой).
 const isBetaBuild = String.fromEnvironment('APP_CHANNEL') == 'beta';
@@ -18,6 +18,11 @@ const appVersionLabel = isBetaBuild
 /// Список изменений. Новая версия — сверху, пункты — коротко.
 /// Отсюда же CI берёт текст для описания релиза на GitHub.
 const changelog = <(String, List<String>)>[
+  ('2.5.4', [
+    '«Войти через Discord» и «Войти через Telegram»: Nexus показывает код, вы подтверждаете его в боте — подписка добавляется сама',
+    'Подписка, полученная через бота, сама подхватывает новую ссылку после перевыпуска или переезда бота',
+    'Отключить устройство от аккаунта — в меню подписки или командой /nexus в боте',
+  ]),
   ('2.5.3', [
     'Блокировка рекламы больше не роняет соединение: вместо огромного списка (~150 000 адресов, из-за него на iPhone система закрывала VPN) — компактный список крупных рекламных сетей и трекеров',
   ]),

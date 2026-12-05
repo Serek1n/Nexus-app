@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../changelog.dart' show appVersion, appVersionLabel;
 import '../core/vpn_core.dart';
 import '../ui/theme.dart' show NX, Season;
+import '../services/account_link.dart';
 import '../services/pin.dart';
 import '../services/deep_links.dart';
 import '../services/app_updater.dart';
@@ -1842,11 +1843,89 @@ class AppState extends ChangeNotifier {
     return res.meta;
   }
 
+  // ───────────── вход через бота («Войти через Discord/Telegram») ─────────────
+
+  /// Когда последний раз сверяли ссылку с ботом (по id подписки).
+  final _linkSyncedAt = <String, DateTime>{};
+
+  /// Подписка, полученная из бота: добавляем (или находим уже добавленную)
+  /// и запоминаем токен устройства для синхронизации ссылки.
+  Future<Subscription> addLinkedSubscription(LinkKind kind, LinkResult r) async {
+    // Уже привязанная к этому боту подписка — меняем ей ссылку, а не
+    // заводим вторую (вход заново после переустановки бота и т.п.).
+    final prev = subscriptions
+        .where((x) => x.linkKind == kind.id && x.linkApi == r.api)
+        .firstOrNull;
+    if (prev != null && subKey(prev.url) != subKey(r.subUrl)) {
+      final old = prev.linkToken;
+      prev.url = r.subUrl;
+      if (old != null && old != r.token) unawaited(AccountLink.unlink(r.api, old));
+    }
+    final sub = prev ?? await addSubscription(r.subUrl);
+    sub
+      ..linkKind = kind.id
+      ..linkApi = r.api
+      ..linkToken = r.token
+      ..linkAccount = r.account.isEmpty ? null : r.account;
+    if (r.name != null && sub.title == titleFromUrl(sub.url)) sub.title = r.name!;
+    _linkSyncedAt[sub.id] = DateTime.now();
+    if (prev != null) await refresh(prev);
+    _save();
+    notifyListeners();
+    return sub;
+  }
+
+  /// Отвязать подписку от аккаунта: она остаётся, но ссылку больше не
+  /// сверяет с ботом.
+  Future<void> unlinkAccount(Subscription sub) async {
+    final api = sub.linkApi, token = sub.linkToken;
+    sub
+      ..linkKind = null
+      ..linkApi = null
+      ..linkToken = null
+      ..linkAccount = null;
+    _save();
+    notifyListeners();
+    if (api != null && token != null) await AccountLink.unlink(api, token);
+  }
+
+  /// Перед обновлением привязанной подписки спрашиваем у бота актуальную
+  /// ссылку (не чаще раза в 5 минут). Бот недоступен — обновляемся по
+  /// прежней ссылке.
+  Future<void> _syncLink(Subscription sub) async {
+    final api = sub.linkApi, token = sub.linkToken;
+    if (api == null || token == null) return;
+    final last = _linkSyncedAt[sub.id];
+    if (last != null && DateTime.now().difference(last) < const Duration(minutes: 5)) return;
+    try {
+      final r = await AccountLink.sync(api, token);
+      _linkSyncedAt[sub.id] = DateTime.now();
+      if (r.api != null) sub.linkApi = r.api;
+      if (r.account != null && r.account!.isNotEmpty) sub.linkAccount = r.account;
+      if (r.active && r.subUrl != null && subKey(r.subUrl!) != subKey(sub.url)) {
+        sub.url = r.subUrl!;
+      }
+      _save();
+    } on LinkRevoked {
+      // Устройство отключили в боте (/nexus → «Отключить все»).
+      final kind = LinkKindName.parse(sub.linkKind)?.title ?? '';
+      sub
+        ..linkKind = null
+        ..linkApi = null
+        ..linkToken = null
+        ..linkAccount = null;
+      _save();
+      lastError = tr('«{0}»: это устройство отключено от аккаунта {1}. Подписка осталась, но новую ссылку Nexus сам не получит — войдите заново',
+          [sub.title, kind]);
+    } catch (_) {}
+  }
+
   Future<void> refresh(Subscription sub, {bool silent = false}) async {
     // Уже обновляется (таймер, подключение, кнопка) — второй запрос не нужен.
     if (!refreshing.add(sub.id)) return;
     notifyListeners();
     try {
+      await _syncLink(sub);
       final res = await _fetchSub(sub);
       // Сохраняем выбор сервера, если он остался в подписке.
       final sel = selected;
@@ -1890,6 +1969,10 @@ class AppState extends ChangeNotifier {
 
   void removeSubscription(Subscription sub) {
     if (selected?.subscriptionId == sub.id) _forgetTileConfig();
+    // Удалили подписку из бота — отключаем и это устройство в боте.
+    if (sub.linkApi != null && sub.linkToken != null) {
+      unawaited(AccountLink.unlink(sub.linkApi!, sub.linkToken!));
+    }
     subscriptions.removeWhere((s) => s.id == sub.id);
     servers.removeWhere((s) => s.subscriptionId == sub.id);
     if (!servers.any((s) => s.id == selectedId)) {

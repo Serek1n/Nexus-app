@@ -5,10 +5,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../platform/android_system.dart';
+import '../services/account_link.dart';
 import '../services/backup.dart';
 import '../services/deep_links.dart';
 import '../services/phone_link.dart';
 import '../services/qr.dart';
+import 'account_link_dialog.dart';
 import 'app_scope.dart';
 import 'backup_sheet.dart';
 import 'send_to_tv.dart';
@@ -368,6 +370,36 @@ class _AddFormState extends State<_AddForm> {
                 ],
               ),
             ),
+          ],
+          // Вход через бота: подписка приходит сама и потом обновляется.
+          if (AccountLink.bots.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Row(children: [
+              for (final k in AccountLink.bots.keys) ...[
+                if (k != AccountLink.bots.keys.first) const SizedBox(width: 10),
+                Expanded(
+                  child: NeonCard(
+                    onTap: _loading
+                        ? null
+                        : () async {
+                            final ok = await showAccountLinkDialog(context, k);
+                            if (ok && context.mounted) Navigator.of(context).pop();
+                          },
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                    child: Row(children: [
+                      Icon(k == LinkKind.discord ? Icons.discord : Icons.telegram,
+                          color: NX.violet),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(tr('Войти через {0}', [k.title]),
+                            style: const TextStyle(
+                                fontWeight: FontWeight.w700, fontSize: NXFont.body)),
+                      ),
+                    ]),
+                  ),
+                ),
+              ],
+            ]),
           ],
           const SizedBox(height: 16),
           Row(children: [

@@ -1251,4 +1251,66 @@ const kEn = <String, String>{
       'January',
   '— мс':
       '— ms',
+  'Подписка «{0}» добавлена':
+      'Subscription “{0}” added',
+  'Подписка «{0}» добавлена · {1} {2}':
+      'Subscription “{0}” added · {1} {2}',
+  'Откройте Discord и отправьте боту команду /nexus с этим кодом, затем нажмите «Подключить»':
+      'Open Discord, send the bot the /nexus command with this code, then tap “Connect”',
+  'Откройте бота в Telegram, отправьте ему этот код и нажмите «Подключить»':
+      'Open the bot in Telegram, send it this code and tap “Connect”',
+  'Вход через {0}':
+      'Sign in with {0}',
+  'Попробовать снова':
+      'Try again',
+  'Загружаю подписку…':
+      'Loading subscription…',
+  'Получаю код…':
+      'Getting a code…',
+  'Код истёк — получите новый':
+      'The code has expired — get a new one',
+  'Новый код':
+      'New code',
+  'Код {0}':
+      'Code {0}',
+  'Ждём подтверждения в боте':
+      'Waiting for confirmation in the bot',
+  'Открыть {0}':
+      'Open {0}',
+  'Не удалось открыть — откройте {0} вручную':
+      'Couldn\'t open — open {0} manually',
+  'Команда скопирована — вставьте её в чат с ботом':
+      'Command copied — paste it into the chat with the bot',
+  'Скопировать команду':
+      'Copy command',
+  'Скопировать код':
+      'Copy code',
+  'Войти через {0}':
+      'Sign in with {0}',
+  'Ссылку Nexus сверяет с ботом: после перевыпуска она обновится сама':
+      'Nexus checks the link with the bot: after it is reissued it updates by itself',
+  'Аккаунт':
+      'Account',
+  'Устройство отключено от аккаунта · подписка осталась':
+      'Device disconnected from the account · subscription kept',
+  'Отключить от {0}':
+      'Disconnect from {0}',
+  'аккаунта':
+      'account',
+  'Устройство отключено в боте':
+      'Device disconnected in the bot',
+  'Бот прислал странный ответ':
+      'The bot sent an unexpected response',
+  'Слишком много попыток — подождите пару минут':
+      'Too many attempts — wait a couple of minutes',
+  'Бот сейчас недоступен — попробуйте позже':
+      'The bot is unavailable right now — try later',
+  'Бот не ответил — проверьте интернет':
+      'The bot didn\'t respond — check your internet',
+  'Не удалось связаться с ботом — проверьте интернет':
+      'Couldn\'t reach the bot — check your internet',
+  'Бот не выдал код — попробуйте позже':
+      'The bot didn\'t issue a code — try later',
+  '«{0}»: это устройство отключено от аккаунта {1}. Подписка осталась, но новую ссылку Nexus сам не получит — войдите заново':
+      '“{0}”: this device was disconnected from the {1} account. The subscription stays, but Nexus won’t get a new link by itself — sign in again',
 };

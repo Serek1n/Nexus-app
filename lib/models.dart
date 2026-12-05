@@ -280,7 +280,22 @@ class Subscription {
     this.announce,
     this.updateHours,
     List<String>? mirrors,
+    this.linkKind,
+    this.linkApi,
+    this.linkToken,
+    this.linkAccount,
   }) : mirrors = mirrors ?? [];
+
+  /// Вход через бота («Войти через Discord/Telegram»): 'discord' или
+  /// 'telegram', адрес бота, токен этого устройства и ник в боте. По токену
+  /// Nexus узнаёт у бота актуальную ссылку. Токен — только на этом
+  /// устройстве: в резервную копию и при «Поделиться» он не попадает.
+  String? linkKind;
+  String? linkApi;
+  String? linkToken;
+  String? linkAccount;
+
+  bool get linked => linkToken != null && linkApi != null;
 
   final String id;
   String url;
@@ -323,6 +338,12 @@ class Subscription {
         'announce': announce,
         'updateHours': updateHours,
         if (mirrors.isNotEmpty) 'mirrors': mirrors,
+        if (linkToken != null) ...{
+          'linkKind': linkKind,
+          'linkApi': linkApi,
+          'linkToken': linkToken,
+          'linkAccount': linkAccount,
+        },
       };
 
   factory Subscription.fromJson(Map<String, dynamic> j) => Subscription(
@@ -345,6 +366,10 @@ class Subscription {
         updateHours: (j['updateHours'] as num?)?.toInt(),
         mirrors: cleanMirrors(
             (j['mirrors'] as List?)?.whereType<String>() ?? const []),
+        linkKind: j['linkKind'] as String?,
+        linkApi: j['linkApi'] as String?,
+        linkToken: j['linkToken'] as String?,
+        linkAccount: j['linkAccount'] as String?,
       );
 }
 

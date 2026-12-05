@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../../models.dart';
+import '../../services/account_link.dart';
 import '../../platform/links.dart';
 import '../add_sheet.dart';
 import '../send_to_tv.dart';
@@ -164,6 +165,17 @@ class _SubCard extends StatelessWidget {
                         '${count} ${plural(count, tr('сервер'), tr('сервера'), tr('серверов'))} · ${_ago(sub.updatedAt)}',
                         style:
                             TextStyle(color: NX.text2, fontSize: NXFont.sub)),
+                    if (sub.linked) ...[
+                      const SizedBox(height: 6),
+                      Tooltip(
+                        message: tr('Ссылку Nexus сверяет с ботом: после перевыпуска она обновится сама'),
+                        child: Tag(
+                            sub.linkAccount == null
+                                ? (LinkKindName.parse(sub.linkKind)?.title ?? tr('Аккаунт'))
+                                : '${LinkKindName.parse(sub.linkKind)?.title ?? ''} · ${sub.linkAccount}',
+                            color: NX.cyan),
+                      ),
+                    ],
                     if (sub.error != null) ...[
                       const SizedBox(height: 6),
                       Tooltip(
@@ -214,6 +226,11 @@ class _SubCard extends StatelessWidget {
                       await _rename(context);
                     case 'mirrors':
                       await _mirrors(context);
+                    case 'unlink':
+                      await app.unlinkAccount(sub);
+                      if (context.mounted) {
+                        toast(context, tr('Устройство отключено от аккаунта · подписка осталась'));
+                      }
                     case 'delete':
                       await _delete(context);
                   }
@@ -230,6 +247,11 @@ class _SubCard extends StatelessWidget {
                       child: Text(sub.mirrors.isEmpty
                           ? tr('Запасные адреса')
                           : tr('Запасные адреса ({0})', [sub.mirrors.length]))),
+                  if (sub.linked)
+                    PopupMenuItem(
+                        value: 'unlink',
+                        child: Text(tr('Отключить от {0}',
+                            [LinkKindName.parse(sub.linkKind)?.title ?? tr('аккаунта')]))),
                   PopupMenuItem(
                       value: 'delete',
                       child: Text(tr('Удалить'), style: TextStyle(color: NX.red))),
