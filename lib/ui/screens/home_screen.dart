@@ -14,6 +14,7 @@ import '../connect_button.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import '../server_score_sheet.dart';
+import '../profiles_sheet.dart';
 import '../world_map.dart';
 import 'traffic_screen.dart';
 import '../../l10n.dart';
@@ -156,6 +157,22 @@ class HomeScreen extends StatelessWidget {
                       style: TextStyle(color: NX.text3, fontSize: NXFont.caption)),
                 ),
               ],
+            ),
+          ),
+          const SizedBox(height: 10),
+        ],
+        // Профиль подключения — переключение в одно касание.
+        if (app.settings.profiles.isNotEmpty) ...[
+          Center(
+            child: ActionChip(
+              avatar: Icon(Icons.tune_rounded, size: 16, color: NX.violet),
+              label: Text(app.activeProfile == null
+                  ? tr('Профиль: не выбран')
+                  : tr('Профиль: {0}{1}', [
+                      app.activeProfile!.name,
+                      app.profileModified ? ' *' : '',
+                    ])),
+              onPressed: () => showProfilesSheet(context),
             ),
           ),
           const SizedBox(height: 10),

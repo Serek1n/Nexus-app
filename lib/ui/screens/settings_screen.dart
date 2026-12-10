@@ -26,6 +26,7 @@ import '../../services/support_report.dart';
 import '../../services/xray_errors.dart';
 import '../../services/server_score.dart';
 import 'rules_screen.dart';
+import '../profiles_sheet.dart';
 import '../../platform/secure_clipboard.dart';
 import '../../platform/keyring_box.dart';
 
@@ -273,6 +274,31 @@ class SettingsScreen extends StatelessWidget {
               ),
             ),
           sec(tr('Маршрутизация')),
+          // Профили: наборы настроек маршрутизации, DNS и защиты.
+          if (pro)
+            NeonCard(
+              onTap: () => showProfilesSheet(context),
+              child: Row(children: [
+                Icon(Icons.tune_rounded, color: NX.violet, size: 21),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(tr('Профили подключения'),
+                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: NXFont.title)),
+                    const SizedBox(height: 2),
+                    Text(
+                        app.activeProfile == null
+                            ? tr('Игры, видео, работа, приватность — набор настроек в одно касание')
+                            : tr('Сейчас: {0}{1}', [
+                                app.activeProfile!.name,
+                                app.profileModified ? tr(' (изменён)') : '',
+                              ]),
+                        style: TextStyle(color: NX.text2, fontSize: NXFont.sub)),
+                  ]),
+                ),
+                Icon(Icons.chevron_right_rounded, color: NX.text3),
+              ]),
+            ),
           routeOption(
             RoutingMode.smart,
             tr('Умный режим'),

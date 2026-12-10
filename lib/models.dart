@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'services/conn_profiles.dart';
 import 'services/route_rules.dart';
 
 /// Один сервер (одна ссылка vless:// / vmess:// / trojan:// / ss:// ...).
@@ -458,7 +459,10 @@ class AppSettings {
     List<String>? customDirect,
     List<String>? bypassApps,
     List<RouteRule>? rules,
+    List<ConnProfile>? profiles,
+    this.activeProfile,
   })  : bypassApps = bypassApps ?? [],
+        profiles = profiles ?? [],
         // Нет новых правил — переносим старые «Свои правила».
         rules = rules ?? migrateRules(customDirect ?? const [], customProxy ?? const []),
         favorites = favorites ?? [],
@@ -593,6 +597,10 @@ class AppSettings {
   /// customDirect остаются копией сайтов/IP для старых версий Nexus.
   List<RouteRule> rules;
 
+  /// Профили подключения (conn_profiles.dart) и выбранный.
+  List<ConnProfile> profiles;
+  String? activeProfile;
+
   /// Записать правила и обновить старые списки.
   void setRules(List<RouteRule> list) {
     rules = list;
@@ -666,6 +674,8 @@ class AppSettings {
         'customProxy': customProxy,
         'customDirect': customDirect,
         'rules': rules.map((r) => r.toJson()).toList(),
+        'profiles': profiles.map((p) => p.toJson()).toList(),
+        if (activeProfile != null) 'activeProfile': activeProfile,
         'bypassApps': bypassApps,
       });
 
@@ -731,6 +741,11 @@ class AppSettings {
         rules: j['rules'] is List
             ? (j['rules'] as List).map(RouteRule.fromJson).whereType<RouteRule>().toList()
             : null,
+        profiles: (j['profiles'] as List?)
+            ?.map(ConnProfile.fromJson)
+            .whereType<ConnProfile>()
+            .toList(),
+        activeProfile: j['activeProfile'] as String?,
       );
     } catch (_) {
       return AppSettings();

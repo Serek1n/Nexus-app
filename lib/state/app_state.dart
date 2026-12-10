@@ -15,6 +15,7 @@ import 'connection_guard.dart';
 import '../services/server_score.dart';
 import '../services/route_inspector.dart';
 import '../services/session_log.dart';
+import '../services/conn_profiles.dart';
 import '../services/pin.dart';
 import '../services/deep_links.dart';
 import '../services/app_updater.dart';
@@ -150,6 +151,54 @@ class AppState extends ChangeNotifier {
       ],
     );
   }
+
+  // ───────────── профили подключения (conn_profiles.dart) ─────────────
+
+  ConnProfile? get activeProfile => settings.profiles
+      .where((p) => p.id == settings.activeProfile)
+      .firstOrNull;
+
+  /// Настройки поменяли после выбора профиля.
+  bool get profileModified => activeProfile?.differsFrom(settings) ?? false;
+
+  Future<void> applyProfile(ConnProfile p) async {
+    updateSettings((s) {
+      p.applyTo(s);
+      s.activeProfile = p.id;
+    });
+    await reconnectIfActive();
+  }
+
+  /// Сохранить текущие настройки как профиль (новый или поверх [id]).
+  ConnProfile saveProfile(String name, {String? id}) {
+    final pid = id ?? 'p${DateTime.now().millisecondsSinceEpoch}';
+    final p = ConnProfile.capture(settings, id: pid, name: name.trim().isEmpty ? tr('Профиль') : name.trim());
+    updateSettings((s) {
+      final i = s.profiles.indexWhere((x) => x.id == pid);
+      if (i >= 0) {
+        s.profiles[i] = p;
+      } else {
+        s.profiles.add(p);
+      }
+      s.activeProfile = pid;
+    });
+    return p;
+  }
+
+  void addProfileTemplate(ConnProfile t) {
+    updateSettings((s) {
+      final id = '${t.id}-${DateTime.now().millisecondsSinceEpoch}';
+      s.profiles.add(ConnProfile.fromJson({...t.toJson(), 'id': id})!);
+    });
+  }
+
+  void renameProfile(ConnProfile p, String name) =>
+      updateSettings((_) => p.name = name.trim().isEmpty ? p.name : name.trim());
+
+  void deleteProfile(ConnProfile p) => updateSettings((s) {
+        s.profiles.removeWhere((x) => x.id == p.id);
+        if (s.activeProfile == p.id) s.activeProfile = null;
+      });
 
   /// Последний выбор «лучшего сервера»: сервер и почему он.
   (ServerProfile, ServerScore)? lastPick;
