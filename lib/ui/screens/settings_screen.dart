@@ -22,6 +22,8 @@ import '../../platform/win_admin.dart';
 import '../rollback_sheet.dart';
 import 'apps_screen.dart';
 import '../../l10n.dart';
+import '../../services/support_report.dart';
+import '../../services/xray_errors.dart';
 import '../../platform/secure_clipboard.dart';
 import '../../platform/keyring_box.dart';
 
@@ -1354,14 +1356,36 @@ class SettingsScreen extends StatelessWidget {
     final lines = await app.core.fetchLogs();
     if (!context.mounted) return;
     final text = lines.isEmpty ? tr('Журнал пуст') : lines.join('\n');
+    // Последняя узнанная ошибка ядра — понятным языком.
+    final hint = explainXrayTail(lines.length > 40 ? lines.sublist(lines.length - 40) : lines);
     await showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(tr('Журнал ядра')),
         content: SizedBox(
           width: 560,
-          height: 360,
-          child: Container(
+          height: hint == null ? 360 : 440,
+          child: Column(children: [
+          if (hint != null) ...[
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: NX.warn.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: NX.warn.withValues(alpha: 0.35)),
+              ),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Icon(Icons.lightbulb_outline_rounded, color: NX.warn, size: 18),
+                const SizedBox(width: 8),
+                Expanded(
+                    child: Text(hint,
+                        style: TextStyle(fontSize: NXFont.sub, color: NX.text, height: 1.35))),
+              ]),
+            ),
+            const SizedBox(height: 10),
+          ],
+          Expanded(child: Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
               color: NX.bg,
@@ -1374,12 +1398,14 @@ class SettingsScreen extends StatelessWidget {
                   style: const TextStyle(
                       fontFamily: 'monospace', fontSize: NXFont.caption, height: 1.4)),
             ),
-          ),
+          )),
+          ]),
         ),
         actions: [
           TextButton(
             onPressed: () {
-              Clipboard.setData(ClipboardData(text: text));
+              // Копия — без ключей и токенов: её часто пересылают в чат поддержки.
+              Clipboard.setData(ClipboardData(text: redactSecrets(text)));
               Navigator.pop(ctx);
             },
             child: Text(tr('Скопировать')),

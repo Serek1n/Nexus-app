@@ -87,6 +87,10 @@ abstract class VpnCore {
   /// (например, «Режим прокси: …»). null — подсказка не нужна.
   String? get protectionInfo => null;
 
+  /// Компьютер: стоит ли сейчас блокировка kill switch (null — платформа
+  /// своей блокировки не ставит: Android, iOS).
+  bool? get killSwitchEngaged => null;
+
   /// HTTP-прокси закрыт паролем (Windows, режим TUN) — показывать его
   /// адрес пользователю незачем.
   bool get httpLocked => false;

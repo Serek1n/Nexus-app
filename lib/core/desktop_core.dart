@@ -10,6 +10,7 @@ import 'package:http/http.dart' as http;
 import '../models.dart';
 import '../platform/win_admin.dart';
 import '../services/config_builder.dart';
+import '../services/xray_errors.dart';
 import 'desktop_os.dart';
 import 'vpn_core.dart';
 import '../l10n.dart';
@@ -470,8 +471,10 @@ class DesktopCore extends VpnCore {
       _states.add(ConnState.disconnected);
       await _rollbackCore(config);
       final tail = _logs.reversed.take(3).toList().reversed.join('\n');
+      // Сначала — что делать, понятным языком; строки ядра — ниже.
+      final hint = explainXrayTail(_logs.reversed.take(15).toList().reversed);
       throw Exception(
-          tr('Ядро не запустилось.{0}', [tail.isEmpty ? '' : '\n$tail']));
+          tr('Ядро не запустилось.{0}', ['${hint == null ? '' : '\n$hint'}${tail.isEmpty ? '' : '\n$tail'}']));
     }
 
     // В режиме TUN системный прокси не нужен: трафик и так идёт через ядро.
@@ -672,6 +675,9 @@ class DesktopCore extends VpnCore {
     }
     return null;
   }
+
+  @override
+  bool? get killSwitchEngaged => _tun && _proc != null ? os.killSwitchActive : null;
 
   @override
   String? get protectionInfo => _proc != null && !_tun

@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../../l10n.dart';
 import '../../models.dart';
 import '../../services/diagnostics.dart';
+import '../../services/support_report.dart';
 import '../app_scope.dart';
 import '../theme.dart';
 import '../widgets.dart';
@@ -20,8 +21,9 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
   List<DiagItem> _items = const [];
   bool _running = false;
 
-  Future<void> _run() async {
+  Future<void> _run({bool leaks = false}) async {
     final app = AppScope.read(context);
+    final on = app.state == ConnState.connected;
     final s = app.selected;
     setState(() {
       _running = true;
@@ -30,7 +32,11 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
     final res = await Diagnostics.run(
       server: s,
       subscription: s == null ? null : app.subscriptionOf(s),
-      proxy: app.state == ConnState.connected ? app.core.activeProxy : null,
+      proxy: on ? app.core.activeProxy : null,
+      // Трафик самого Nexus идёт через туннель: TUN на компьютере и iOS.
+      tunnel: on && (app.core.tunActive || app.isIos),
+      killSwitch: on ? app.core.killSwitchEngaged : null,
+      leaks: leaks && on,
       onUpdate: (l) {
         if (mounted) setState(() => _items = [...l]);
       },
@@ -65,6 +71,12 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
     if (via.any((e) => e.ok == false)) {
       return tr('Часть сайтов не открывается через этот сервер — попробуйте другой.');
     }
+    if (bad('dnsleak') || bad('ipv6')) {
+      return tr('Есть утечка мимо VPN — включите kill switch (Настройки → «Про») и переподключитесь.');
+    }
+    if (bad('quality')) {
+      return tr('Канал теряет пакеты — сайты будут подтормаживать. Попробуйте другой сервер или включите «Маскировку соединения».');
+    }
     if (bad('ip')) {
       return tr('Сайты видят российский IP — трафик идёт мимо VPN. Переподключитесь или выберите другой сервер.');
     }
@@ -98,7 +110,7 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
                     ? null
                     : () {
                         Clipboard.setData(ClipboardData(
-                            text: _items.map((e) => '$e').join('\n')));
+                            text: redactSecrets(_items.map((e) => '$e').join('\n'))));
                         toast(context, tr('Скопировано'));
                       },
                 icon: Icon(Icons.copy_rounded, color: NX.text2),
@@ -154,9 +166,19 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
                     expand: true,
                     onPressed: _running ? null : _run,
                   ),
+                  const SizedBox(height: 8),
+                  // Проверка утечек обращается к стороннему сервису (bash.ws) —
+                  // только по кнопке и только при подключении.
+                  OutlinedButton.icon(
+                    onPressed: _running || AppScope.of(context).state != ConnState.connected
+                        ? null
+                        : () => _run(leaks: true),
+                    icon: const Icon(Icons.travel_explore_rounded, size: 18),
+                    label: Text(tr('Проверить утечки DNS и IPv6')),
+                  ),
                   const SizedBox(height: 10),
                   Text(
-                    tr('Результат проверки попадает в «Отчёт для поддержки».'),
+                    tr('Результат проверки попадает в «Отчёт для поддержки». Проверка утечек обращается к сервису bash.ws.'),
                     textAlign: TextAlign.center,
                     style: TextStyle(color: NX.text3, fontSize: NXFont.sub),
                   ),
