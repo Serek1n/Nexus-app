@@ -14,6 +14,7 @@ import '../services/account_link.dart';
 import 'connection_guard.dart';
 import '../services/server_score.dart';
 import '../services/route_inspector.dart';
+import '../services/session_log.dart';
 import '../services/pin.dart';
 import '../services/deep_links.dart';
 import '../services/app_updater.dart';
@@ -95,6 +96,27 @@ class AppState extends ChangeNotifier {
   /// История серверов (задержка, потери, исходы подключений) — для оценки
   /// и выбора лучшего (server_score.dart).
   final serverBook = ServerStatsBook();
+
+  /// Журнал сессий: сервер, трафик, причина окончания (session_log.dart).
+  final sessions = SessionLog();
+
+  /// Почему сейчас закончится сессия (ставится перед отключением).
+  EndReason? _endReason;
+
+  String get _sessionName =>
+      settings.autoMode ? tr('Авто') : (selected?.cleanName ?? '—');
+
+  void clearSessions() {
+    sessions.sessions.clear();
+    _prefs.setString('sessionLog', sessions.encode());
+  }
+
+  void _endSession(EndReason reason) {
+    final st = statsNotifier.value;
+    if (sessions.end(reason, down: st.download, up: st.upload) != null) {
+      _prefs.setString('sessionLog', sessions.encode());
+    }
+  }
   Timer? _bookSave;
 
   void _saveBookSoon() {
@@ -196,6 +218,7 @@ class AppState extends ChangeNotifier {
     }
     traffic.load(_prefs);
     serverBook.decode(_prefs.getString('serverStats'));
+    sessions.decode(_prefs.getString('sessionLog'));
     try {
       final rawSubs = jsonDecode(await _readSecret('subscriptions'));
       final subs = rawSubs is Map ? (rawSubs['items'] as List? ?? []) : rawSubs as List;
@@ -740,6 +763,15 @@ class AppState extends ChangeNotifier {
   /// Nexus, на Android новый интерфейс VPN поднимается поверх старого —
   /// трафик не успевает выйти в сеть напрямую. iOS пока переподключается.
   Future<void> _restartCore({bool keepFailover = false}) async {
+    if (state == ConnState.connected) {
+      _endReason ??= EndReason.switched;
+      if (core.swapsInPlace && !core.blocked) {
+        // Смена на месте: «отключено» не придёт — закрываем сессию сами.
+        _endSession(_endReason!);
+        _endReason = null;
+        sessions.begin(_sessionName);
+      }
+    }
     if (!core.swapsInPlace || core.blocked) {
       await _guard.serial(() => core.disconnect());
       await Future.delayed(const Duration(milliseconds: 400));
@@ -806,6 +838,7 @@ class AppState extends ChangeNotifier {
           !await AndroidSystem.vpnPrepared()) {
         _guard.userDisconnect();
         reconnectNote = null;
+        _endReason = EndReason.system;
         lastError = tr('VPN включён в другом приложении — Nexus отключился. Нажмите «Подключить», чтобы вернуть его');
         notifyListeners();
         return;
@@ -969,6 +1002,7 @@ class AppState extends ChangeNotifier {
     if (!settings.autoMode) _noteLatency(s, d);
     if (d <= 0) core.note(tr('Проверка канала: «{0}» не ответил', [s.cleanName]));
     if (d > 0) {
+      sessions.notePing(d);
       _healthFails = 0;
       _deadReconnects = 0;
       liveLatency = d;
@@ -1001,6 +1035,7 @@ class AppState extends ChangeNotifier {
       _healthFails = 0;
       _netChangedAt = null;
       _deadReconnects++;
+      _endReason = EndReason.network;
       reconnectNote = tr('Сеть сменилась — переподключаюсь…');
       notifyListeners();
       await reconnect();
@@ -1015,11 +1050,13 @@ class AppState extends ChangeNotifier {
     _saveBookSoon();
     if (_deadReconnects == 0 || !settings.autoFailover || settings.autoMode) {
       _deadReconnects++;
+      _endReason = EndReason.server;
       reconnectNote = tr('Канал не отвечает — переподключаюсь…');
       notifyListeners();
       await reconnect();
     } else {
       _deadReconnects = 0;
+      _endReason = EndReason.server;
       await _failover(s);
     }
   }
@@ -1079,6 +1116,10 @@ class AppState extends ChangeNotifier {
     if (s == ConnState.connected && state != ConnState.connected) {
       unawaited(_refreshOnConnect());
     }
+    if (s == ConnState.disconnected && sessions.running) {
+      _endSession(_endReason ?? EndReason.dropped);
+      _endReason = null;
+    }
     if (s == ConnState.disconnected && connectedAt != null) {
       final d = DateTime.now().difference(connectedAt!);
       final st = statsNotifier.value;
@@ -1096,6 +1137,8 @@ class AppState extends ChangeNotifier {
         serverBook.of(cur.aliasKey).connOk++;
         _saveBookSoon();
       }
+      if (!sessions.running) sessions.begin(_sessionName);
+      _endReason = null;
       _retry = 0;
       reconnectNote = null;
       _startHealth();
@@ -1330,6 +1373,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> disconnect() async {
     _guard.userDisconnect();
+    _endReason ??= EndReason.user;
     _reselect = false;
     _connectGuard?.cancel();
     _retryTimer?.cancel();
