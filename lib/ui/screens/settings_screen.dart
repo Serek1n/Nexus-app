@@ -27,6 +27,7 @@ import '../../services/xray_errors.dart';
 import '../../services/server_score.dart';
 import 'rules_screen.dart';
 import '../profiles_sheet.dart';
+import '../sync_sheet.dart';
 import '../../platform/secure_clipboard.dart';
 import '../../platform/keyring_box.dart';
 
@@ -1184,6 +1185,15 @@ class SettingsScreen extends StatelessWidget {
                   onTap: () => showBackupExport(context),
                 ),
                 ],
+                const Divider(height: 6),
+                _NavRow(
+                  icon: Icons.sync_rounded,
+                  title: tr('Синхронизация между устройствами'),
+                  subtitle: app.syncOn
+                      ? (app.syncStatus ?? tr('Включена'))
+                      : tr('Подписки, правила и профили на всех устройствах. Шифруется на устройстве'),
+                  onTap: () => showSyncSheet(context),
+                ),
               ],
             ),
           ),

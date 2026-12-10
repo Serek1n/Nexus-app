@@ -16,6 +16,8 @@ import '../services/server_score.dart';
 import '../services/route_inspector.dart';
 import '../services/session_log.dart';
 import '../services/conn_profiles.dart';
+import '../services/route_rules.dart';
+import '../services/settings_sync.dart';
 import '../services/pin.dart';
 import '../services/deep_links.dart';
 import '../services/app_updater.dart';
@@ -152,6 +154,194 @@ class AppState extends ChangeNotifier {
     );
   }
 
+  // ───────────── синхронизация между устройствами (settings_sync.dart) ─────────────
+
+  SyncCrypto? _sync;
+  Timer? _syncTimer, _syncPull;
+  bool syncBusy = false;
+
+  /// Последняя синхронизация или её ошибка — для строки в настройках.
+  String? syncStatus;
+
+  /// Подписка, через бота которой идёт синхронизация (первая привязанная).
+  Subscription? get syncAccount => subscriptions.where((x) => x.linked).firstOrNull;
+
+  bool get syncOn => _sync != null && syncAccount != null;
+
+  Future<void> _loadSync() async {
+    try {
+      final raw = await _readSecret('syncPass');
+      final j = jsonDecode(raw);
+      if (j is Map && j['p'] is String) _sync = SyncCrypto(j['p'] as String);
+    } catch (_) {}
+  }
+
+  /// Включить синхронизацию с паролем [password] (одинаковым на всех
+  /// устройствах) и сразу синхронизировать.
+  Future<void> enableSync(String password) async {
+    if (password.length < 8) throw Exception(tr('Пароль — не короче 8 символов'));
+    if (syncAccount == null) {
+      throw Exception(tr('Сначала войдите через Discord или Telegram — синхронизация идёт через бота'));
+    }
+    final c = SyncCrypto(password);
+    // Пароль проверяем на данных, которые уже лежат у бота.
+    final acc = syncAccount!;
+    final (_, blob) = await SyncApi.pull(acc.linkApi!, acc.linkToken!);
+    if (blob != null && await c.open(blob) == null) {
+      throw Exception(tr('Пароль не подходит к данным, уже сохранённым другим устройством'));
+    }
+    _sync = c;
+    _syncSig = _syncSignature();
+    await _writeSecret('syncPass', jsonEncode({'p': password}));
+    await syncNow();
+  }
+
+  Future<void> disableSync({bool wipe = false}) async {
+    final acc = syncAccount;
+    _sync = null;
+    _syncTimer?.cancel();
+    await _prefs.remove('syncPass');
+    _prefs.remove('syncVer');
+    syncStatus = null;
+    notifyListeners();
+    if (wipe && acc != null && acc.linked) {
+      await SyncApi.delete(acc.linkApi!, acc.linkToken!);
+    }
+  }
+
+  /// Что синхронизируется: подписки (ссылки), избранное, свои правила,
+  /// профили, названия серверов и вид интерфейса. Ключи серверов,
+  /// PIN и токены устройств — нет.
+  Map<String, dynamic> _syncPayload() => {
+        'v': 1,
+        't': _prefs.getInt('syncChangedAt') ?? 0,
+        'subs': [
+          for (final x in subscriptions) {'url': x.url, 'title': x.title}
+        ],
+        'favorites': settings.favorites,
+        'rules': settings.rules.map((r) => r.toJson()).toList(),
+        'profiles': settings.profiles.map((p) => p.toJson()).toList(),
+        'aliases': settings.aliases,
+        'pick': settings.pickProfile,
+        'ui': {'theme': settings.theme, 'pro': settings.proMode},
+      };
+
+  Future<void> _applySync(Map<String, dynamic> d) async {
+    _syncApplying = true;
+    try {
+      await _applySyncInner(d);
+    } finally {
+      _syncApplying = false;
+      _syncSig = _syncSignature();
+    }
+  }
+
+  Future<void> _applySyncInner(Map<String, dynamic> d) async {
+    final rules = ((d['rules'] as List?) ?? const [])
+        .map(RouteRule.fromJson)
+        .whereType<RouteRule>()
+        .toList();
+    final profiles = ((d['profiles'] as List?) ?? const [])
+        .map(ConnProfile.fromJson)
+        .whereType<ConnProfile>()
+        .toList();
+    final ui = (d['ui'] as Map?) ?? const {};
+    settings
+      ..favorites = ((d['favorites'] as List?) ?? const []).whereType<String>().toList()
+      ..profiles = profiles
+      ..aliases = ((d['aliases'] as Map?) ?? const {})
+          .map((k, v) => MapEntry('$k', '$v'))
+      ..pickProfile = d['pick'] as String? ?? settings.pickProfile
+      ..theme = ui['theme'] as String? ?? settings.theme
+      ..proMode = ui['pro'] as bool? ?? settings.proMode;
+    settings.setRules(rules);
+    _applyAliases();
+    _save();
+    // Новые подписки с других устройств — добавляем (свои не удаляем).
+    final have = subscriptions.map((x) => subKey(x.url)).toSet();
+    for (final m in ((d['subs'] as List?) ?? const []).whereType<Map>()) {
+      final url = m['url'];
+      if (url is String && isHttpUrl(url) && !have.contains(subKey(url))) {
+        try {
+          final sub = await addSubscription(url);
+          if (m['title'] is String) sub.title = m['title'] as String;
+        } catch (_) {}
+      }
+    }
+    applyTheme();
+    notifyListeners();
+  }
+
+  /// Забрать изменения других устройств, объединить и отправить свои.
+  Future<void> syncNow() async {
+    final c = _sync, acc = syncAccount;
+    if (c == null || acc == null || !acc.linked || syncBusy) return;
+    syncBusy = true;
+    notifyListeners();
+    try {
+      for (var attempt = 0; attempt < 3; attempt++) {
+        final (ver, blob) = await SyncApi.pull(acc.linkApi!, acc.linkToken!);
+        var data = _syncPayload();
+        if (blob != null) {
+          final remote = await c.open(blob);
+          if (remote == null) {
+            throw Exception(tr('Пароль синхронизации не подходит к данным у бота — введите его заново'));
+          }
+          final merged = mergeSync(data, remote);
+          if (jsonEncode(merged) != jsonEncode(data)) {
+            await _applySync(merged);
+            data = _syncPayload()..['t'] = merged['t'];
+          }
+        }
+        if (blob != null && ver == (_prefs.getInt('syncVer') ?? -1) &&
+            (_prefs.getInt('syncChangedAt') ?? 0) <= (_prefs.getInt('syncPushedAt') ?? 0)) {
+          break; // у бота уже наша версия
+        }
+        try {
+          final nv = await SyncApi.push(acc.linkApi!, acc.linkToken!, await c.seal(data), ver);
+          await _prefs.setInt('syncVer', nv);
+          _syncSig = _syncSignature();
+          await _prefs.setInt('syncPushedAt', (data['t'] as num?)?.toInt() ?? 0);
+          break;
+        } on SyncConflict {
+          continue; // кто-то успел раньше — забираем и объединяем заново
+        }
+      }
+      syncStatus = tr('Синхронизировано {0}', [_hhmm(DateTime.now())]);
+    } on LinkRevoked {
+      syncStatus = tr('Устройство отключено в боте — синхронизация остановлена');
+    } catch (e) {
+      syncStatus = _msg(e);
+    } finally {
+      syncBusy = false;
+      notifyListeners();
+    }
+  }
+
+  static String _hhmm(DateTime t) =>
+      '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+
+  String? _syncSig;
+  bool _syncApplying = false;
+
+  String _syncSignature() => jsonEncode(_syncPayload()..remove('t'));
+
+  /// Вызывается при каждом сохранении: если синхронизируемое изменилось —
+  /// отметить время и отправить через 20 с.
+  void _syncCheck() {
+    if (_sync == null || _syncApplying) return;
+    final sig = _syncSignature();
+    if (_syncSig == null) {
+      _syncSig = sig;
+      return;
+    }
+    if (sig == _syncSig) return;
+    _syncSig = sig;
+    _prefs.setInt('syncChangedAt', DateTime.now().millisecondsSinceEpoch);
+    _syncTimer?.cancel();
+    _syncTimer = Timer(const Duration(seconds: 20), syncNow);
+  }
+
   // ───────────── профили подключения (conn_profiles.dart) ─────────────
 
   ConnProfile? get activeProfile => settings.profiles
@@ -268,6 +458,7 @@ class AppState extends ChangeNotifier {
     traffic.load(_prefs);
     serverBook.decode(_prefs.getString('serverStats'));
     sessions.decode(_prefs.getString('sessionLog'));
+    await _loadSync();
     try {
       final rawSubs = jsonDecode(await _readSecret('subscriptions'));
       final subs = rawSubs is Map ? (rawSubs['items'] as List? ?? []) : rawSubs as List;
@@ -328,6 +519,12 @@ class AppState extends ChangeNotifier {
     }
     if (settings.autoUpdateOnStart && subscriptions.isNotEmpty) {
       unawaited(refreshAll(silent: true));
+    }
+
+    // Синхронизация настроек: забрать изменения других устройств.
+    if (_sync != null) {
+      _syncSig = _syncSignature();
+      _syncPull = Timer(const Duration(seconds: 6), syncNow);
     }
 
     // Пока приложение открыто — обновляем подписки раз в 6 часов.
@@ -564,6 +761,7 @@ class AppState extends ChangeNotifier {
   }
 
   void _save() {
+    _syncCheck();
     // С PIN-кодом подписки сохраняются вместе с его отпечатком в одном
     // зашифрованном блоке: стереть PIN из файла настроек, не потеряв
     // подписки, нельзя.
@@ -2346,6 +2544,8 @@ class AppState extends ChangeNotifier {
     _statsSub?.cancel();
     traffic.save();
     _subTimer?.cancel();
+    _syncTimer?.cancel();
+    _syncPull?.cancel();
     _updTimer?.cancel();
     _retryTimer?.cancel();
     _connectGuard?.cancel();
