@@ -1,0 +1,29 @@
+# Быстрая проверка рабочих веток (dev/**): анализ и тесты, без сборки
+# приложений и без релиза. Полная сборка — в build.yml (beta, main).
+name: Быстрая проверка
+
+on:
+  push:
+    branches: ['dev/**']
+
+permissions:
+  contents: read
+
+jobs:
+  code:
+    name: Анализ и тесты
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version: '3.41.9'
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - name: Патчи плагина применяются
+        run: python3 tool/patch_plugin.py && python3 tool/test_patch_plugin.py
+      - name: Анализ кода
+        run: flutter analyze --no-fatal-infos
+      - name: Тесты
+        run: flutter test

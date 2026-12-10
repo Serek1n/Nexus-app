@@ -527,6 +527,32 @@ void addPrivateMetrics(Map<String, dynamic> cfg, String inboundTag) {
   cfg['routing'] = r;
 }
 
+/// DNS программ из туннеля — во встроенный DNS ядра: он ходит через сервер
+/// (DoH), провайдер не видит доменов и не может подменить ответ. Правило
+/// ставится первым — раньше «частных сетей» и своих правил.
+/// [inboundTag] — тег TUN-входа: 'tun' (Android, его добавляет плагин),
+/// 'tun-in' (iOS и компьютеры).
+void addDnsHijack(Map<String, dynamic> cfg, String inboundTag) {
+  final outbounds = (cfg['outbounds'] as List?) ?? [];
+  if (!outbounds.any((o) => o is Map && o['tag'] == 'dns-out')) {
+    outbounds.add({'tag': 'dns-out', 'protocol': 'dns'});
+  }
+  cfg['outbounds'] = outbounds;
+  final routing = (cfg['routing'] as Map?)?.cast<String, dynamic>() ??
+      <String, dynamic>{};
+  final rules = (routing['rules'] as List?) ?? [];
+  rules.removeWhere((r) =>
+      r is Map && r['outboundTag'] == 'dns-out' && r['port'] == '53');
+  rules.insert(0, {
+    'type': 'field',
+    'inboundTag': [inboundTag],
+    'port': '53',
+    'outboundTag': 'dns-out',
+  });
+  routing['rules'] = rules;
+  cfg['routing'] = routing;
+}
+
 const kMetricsTag = 'nexus-metrics';
 const kMetricsHost = 'nexus-metrics';
 

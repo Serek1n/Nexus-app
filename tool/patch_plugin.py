@@ -247,6 +247,52 @@ def patch_swap(base: pathlib.Path) -> bool:
     return True
 
 
+DNS_OLD = """            if (!hasDnsRule) {"""
+DNS_NEW = """            // Nexus: плагин вставлял «порт 53/853 и 1.1.1.1/8.8.8.8 → direct»
+            // в начало правил — DNS всех приложений уходил мимо VPN, провайдер
+            // видел домены и мог подменять ответы. Nexus сам направляет порт 53
+            // во встроенный DNS ядра (config_builder.dart), а он ходит через сервер.
+            if (false && !hasDnsRule) {"""
+
+
+def patch_dns(base: pathlib.Path) -> bool:
+    """DNS через туннель (NET-10)."""
+    f = base / 'v2ray/utils/Utilities.java'
+    src = f.read_text(encoding='utf-8')
+    if 'Nexus: плагин вставлял' in src:
+        return True
+    if src.count(DNS_OLD) != 1:
+        return False
+    f.write_text(src.replace(DNS_OLD, DNS_NEW, 1), encoding='utf-8')
+    print('Utilities.java: DNS через туннель')
+    return True
+
+
+# Метки всех патчей: после запуска каждая должна быть в своём файле. Так
+# сборка падает, если плагин обновился и какой-то патч не встал.
+MARKERS = {
+    'v2ray/V2rayController.java': [PERM],
+    'FlutterV2rayPlugin.java': [PERM],
+    'v2ray/services/V2rayVPNService.java': [
+        'Nexus: процесс службы', 'Nexus: смена сервера без разрыва',
+        'if (nexusSwapping) return;', 'VPN_MTU = 1400;'],
+    'v2ray/services/V2rayProxyOnlyService.java': ['Nexus: процесс службы'],
+    'v2ray/core/V2rayCoreManager.java': [
+        'public void stopLoopOnly()', 'ensureTunInbound(config, 1400)'],
+    'v2ray/utils/Utilities.java': ['Nexus: плагин вставлял'],
+}
+
+
+def verify(base: pathlib.Path) -> list[str]:
+    """Пустой список — все патчи на месте."""
+    missing = []
+    for rel, marks in MARKERS.items():
+        f = base / rel
+        src = f.read_text(encoding='utf-8') if f.exists() else ''
+        missing += [f'{rel}: {m}' for m in marks if m not in src]
+    return missing
+
+
 def main() -> int:
     base = plugin_dir() / 'android/src/main/java/dev/amirzr/flutter_v2ray_client'
     total = 0
@@ -276,6 +322,14 @@ def main() -> int:
     if not patch_assets(base):
         print('Не удалось добавить список заблокированных сайтов — плагин изменился')
         return 1
+    if not patch_dns(base):
+        print('Не удалось направить DNS в туннель — плагин изменился')
+        return 1
+    missing = verify(base)
+    if missing:
+        print('Патчи не применились:\n  ' + '\n  '.join(missing))
+        return 1
+    print('Все патчи плагина на месте')
     return 0
 
 

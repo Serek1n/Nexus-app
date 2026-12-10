@@ -707,7 +707,6 @@ class DesktopCore extends VpnCore {
     });
     cfg['inbounds'] = inbounds;
     final outbounds = (cfg['outbounds'] as List?) ?? [];
-    outbounds.add({'tag': 'dns-out', 'protocol': 'dns'});
     // Linux, kill switch: соединения ядра помечаются — файрвол их пропускает.
     final mark = os.coreMark;
     if (mark != null) {
@@ -723,18 +722,8 @@ class DesktopCore extends VpnCore {
       }
     }
     cfg['outbounds'] = outbounds;
-    final routing = (cfg['routing'] as Map?)?.cast<String, dynamic>() ??
-        <String, dynamic>{};
-    final rules = (routing['rules'] as List?) ?? [];
     // DNS-запросы программ — во встроенный DNS ядра (он ходит через сервер).
-    rules.insert(0, {
-      'type': 'field',
-      'inboundTag': ['tun-in'],
-      'port': '53',
-      'outboundTag': 'dns-out',
-    });
-    routing['rules'] = rules;
-    cfg['routing'] = routing;
+    addDnsHijack(cfg, 'tun-in');
   }
 
   /// В режиме TUN временные ядра проверки задержки привязываем к обычной

@@ -170,20 +170,7 @@ class IosCore extends VpnCore {
       },
     });
     cfg['inbounds'] = inbounds;
-    final outbounds = (cfg['outbounds'] as List?) ?? [];
-    outbounds.add({'tag': 'dns-out', 'protocol': 'dns'});
-    cfg['outbounds'] = outbounds;
-    final routing = (cfg['routing'] as Map?)?.cast<String, dynamic>() ??
-        <String, dynamic>{};
-    final rules = (routing['rules'] as List?) ?? [];
-    rules.insert(0, {
-      'type': 'field',
-      'inboundTag': ['tun-in'],
-      'port': '53',
-      'outboundTag': 'dns-out',
-    });
-    routing['rules'] = rules;
-    cfg['routing'] = routing;
+    addDnsHijack(cfg, 'tun-in');
     addPrivateMetrics(cfg, 'nexus-probe');
     cfg['stats'] = <String, dynamic>{};
     cfg['policy'] = {
