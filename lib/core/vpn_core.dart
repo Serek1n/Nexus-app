@@ -79,6 +79,14 @@ abstract class VpnCore {
   /// (IP выхода, тест скорости, подписки). null — VPN не подключён.
   String? get activeProxy => null;
 
+  /// Защита неполная, и человек должен об этом знать (например, туннель
+  /// поднялся только для IPv4). null — всё в порядке.
+  String? get protectionWarning => null;
+
+  /// Как устроена защита в текущем режиме — короткая подсказка на главной
+  /// (например, «Режим прокси: …»). null — подсказка не нужна.
+  String? get protectionInfo => null;
+
   /// HTTP-прокси закрыт паролем (Windows, режим TUN) — показывать его
   /// адрес пользователю незачем.
   bool get httpLocked => false;

@@ -132,6 +132,33 @@ class HomeScreen extends StatelessWidget {
               text: app.core.modeWarning!, icon: Icons.lan_outlined),
           const SizedBox(height: 10),
         ],
+        if (app.state == ConnState.connected &&
+            app.core.protectionWarning != null) ...[
+          _Notice(
+              text: app.core.protectionWarning!,
+              icon: Icons.gpp_maybe_rounded),
+          const SizedBox(height: 10),
+        ],
+        // Режим прокси на компьютере: честно — что защищено, а что нет.
+        if (app.state == ConnState.connected &&
+            app.core.modeWarning == null &&
+            app.core.protectionInfo != null) ...[
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.info_outline_rounded, size: 15, color: NX.text3),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(app.core.protectionInfo!,
+                      style: TextStyle(color: NX.text3, fontSize: NXFont.caption)),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+        ],
         if (app.state == ConnState.connected && app.exitWarning != null) ...[
           _Notice(
             text: app.exitWarning!,

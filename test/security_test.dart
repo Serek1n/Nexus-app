@@ -6,6 +6,7 @@ import 'package:nexus/core/desktop_os.dart';
 import 'package:nexus/models.dart';
 import 'package:nexus/services/backup.dart';
 import 'package:nexus/services/pin.dart';
+import 'package:nexus/services/support_report.dart';
 
 void main() {
   group('PIN', () {
@@ -82,5 +83,20 @@ void main() {
         File('tool/linux/nexus-killswitch').readAsStringSync());
     expect(LinuxOs.ksPolicyText,
         File('tool/linux/app.nexusvpn.killswitch.policy').readAsStringSync());
+  });
+
+  test('отчёт: секреты в JSON, ключи WireGuard и токены скрываются (SEC-08)', () {
+    const text = 'failed: {"address":"nl.example.com","port":443,'
+        '"password":"hunter2","id":"abc","secretKey":"x",'
+        '"publicKey":"Z84J2IelR9ch3k8VtlVhhs5ycBUlXA7wHBWcBrjqnAw"} '
+        'key=Z84J2IelR9ch3k8VtlVhhs5ycBUlXA7wHBWcBrjqnAw= '
+        'Authorization: Bearer abcdefghijklmnop';
+    final r = redactSecrets(text);
+    for (final secret in ['hunter2', '"abc"', 'Z84J2IelR9ch3k8V', 'abcdefghijklmnop']) {
+      expect(r.contains(secret), isFalse, reason: secret);
+    }
+    // Адрес сервера остаётся — по нему поддержка поймёт, где беда.
+    expect(r, contains('nl.example.com'));
+    expect(r, contains('443'));
   });
 }

@@ -26,4 +26,8 @@ jobs:
       - name: Анализ кода
         run: flutter analyze --no-fatal-infos
       - name: Тесты
+        env:
+          XRAY_CONFIG_DIR: ${{ runner.temp }}/xray-configs
         run: flutter test
+      - name: Конфиги проходят проверку ядром Xray
+        run: tool/xray_validate.sh "${{ runner.temp }}/xray-configs"

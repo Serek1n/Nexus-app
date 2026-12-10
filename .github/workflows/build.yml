@@ -95,14 +95,21 @@ jobs:
           cache: true
       - name: Зависимости
         run: flutter pub get
+      - name: Патчи плагина применяются
+        run: python3 tool/patch_plugin.py && python3 tool/test_patch_plugin.py
       - name: Анализ кода
         run: |
           set -o pipefail
-          flutter analyze --no-fatal-infos --no-fatal-warnings 2>&1 | tee analyze.log
+          # Предупреждения останавливают сборку; подсказки стиля (info) — нет.
+          flutter analyze --no-fatal-infos 2>&1 | tee analyze.log
       - name: Тесты
+        env:
+          XRAY_CONFIG_DIR: ${{ runner.temp }}/xray-configs
         run: |
           set -o pipefail
           flutter test 2>&1 | tee test.log
+      - name: Конфиги проходят проверку ядром Xray
+        run: tool/xray_validate.sh "${{ runner.temp }}/xray-configs" "${{ needs.check.outputs.xray }}"
       - name: Причина ошибки
         if: failure()
         run: |

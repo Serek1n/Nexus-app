@@ -288,6 +288,7 @@ class DesktopCore extends VpnCore {
   }) async {
     try {
       await _connectInner(remark: remark, config: config, settings: settings);
+      _ipv6Outside = false;
       return;
     } catch (_) {
       if (!(_tun && (os.tunDnsToGateway || os.tunIpv6))) {
@@ -302,6 +303,7 @@ class DesktopCore extends VpnCore {
     try {
       await _connectInner(remark: remark, config: config, settings: settings);
       _log(tr('Системный DNS не удалось направить в туннель — подключаюсь без этого'));
+      _ipv6Outside = await _hasPublicIpv6();
     } catch (_) {
       // Дело было не в них — в следующий раз пробуем с защитой снова.
       os.tunPlain = false;
@@ -643,6 +645,38 @@ class DesktopCore extends VpnCore {
   }
 
   bool _tun = false;
+
+  /// Туннель поднялся в запасном режиме (только IPv4), а у сети есть
+  /// публичный IPv6: он и DNS системы идут мимо VPN (NET-12).
+  bool _ipv6Outside = false;
+
+  static Future<bool> _hasPublicIpv6() async {
+    try {
+      for (final i in await NetworkInterface.list(
+          type: InternetAddressType.IPv6, includeLoopback: false)) {
+        for (final a in i.addresses) {
+          final s = a.address.toLowerCase();
+          // Глобальные адреса — 2000::/3; fe80 (link-local) и fd/fc (ULA) — нет.
+          if (!a.isLinkLocal && (s.startsWith('2') || s.startsWith('3'))) return true;
+        }
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  @override
+  String? get protectionWarning {
+    if (_proc == null) return null;
+    if (_tun && os.tunPlain && _ipv6Outside && !os.killSwitchActive) {
+      return tr('Защищён только IPv4: IPv6 и DNS системы идут мимо VPN. Включите kill switch в настройках — он закроет этот путь');
+    }
+    return null;
+  }
+
+  @override
+  String? get protectionInfo => _proc != null && !_tun
+      ? tr('Режим прокси: защищены браузеры и программы, которые используют системный прокси. Игры и часть приложений идут мимо VPN — для них включите TUN')
+      : null;
   String? _modeWarning;
 
   /// Linux/macOS: ядро для режима TUN (проверенная копия).

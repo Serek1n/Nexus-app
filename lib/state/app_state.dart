@@ -11,6 +11,7 @@ import '../changelog.dart' show appVersion, appVersionLabel;
 import '../core/vpn_core.dart';
 import '../ui/theme.dart' show NX, Season;
 import '../services/account_link.dart';
+import 'connection_guard.dart';
 import '../services/pin.dart';
 import '../services/deep_links.dart';
 import '../services/app_updater.dart';
@@ -660,7 +661,7 @@ class AppState extends ChangeNotifier {
     if (_failoverTried.length > 3) {
       failoverNote = null;
       lastError = tr('Ни один сервер не отвечает — проверьте интернет или подписку');
-      _wantConnected = false;
+      _guard.userDisconnect();
       reconnectNote = null;
       notifyListeners();
       return;
@@ -688,7 +689,7 @@ class AppState extends ChangeNotifier {
   /// трафик не успевает выйти в сеть напрямую. iOS пока переподключается.
   Future<void> _restartCore({bool keepFailover = false}) async {
     if (!core.swapsInPlace || core.blocked) {
-      await core.disconnect();
+      await _guard.serial(() => core.disconnect());
       await Future.delayed(const Duration(milliseconds: 400));
     }
     await connect(keepFailover: keepFailover, force: !keepFailover);
@@ -697,7 +698,13 @@ class AppState extends ChangeNotifier {
   // ───────────── стабильность: автопереподключение и проверка канала ─────────────
 
   /// Пользователь хочет быть подключённым (нажал «Подключить» и не нажимал «Отключить»).
-  bool _wantConnected = false;
+  bool get _wantConnected => _guard.wantConnected;
+
+  /// Очередь операций с ядром и намерение пользователя (NET-11).
+  final _guard = ConnectionGuard();
+
+  /// Сервер сменили, пока шло подключение: после него переподключаемся.
+  bool _reselect = false;
   int _retry = 0;
   Timer? _retryTimer, _healthTimer;
   int _healthFails = 0;
@@ -734,7 +741,7 @@ class AppState extends ChangeNotifier {
         if (settings.autoFailover && servers.length > 1) {
           await _failover(s);
         } else {
-          _wantConnected = false;
+          _guard.userDisconnect();
           lastError = tr('Не удаётся подключиться к «{0}». Попробуйте другой сервер', [s.cleanName]);
           notifyListeners();
         }
@@ -745,7 +752,7 @@ class AppState extends ChangeNotifier {
       if (!isDesktop &&
           settings.androidVpnMode &&
           !await AndroidSystem.vpnPrepared()) {
-        _wantConnected = false;
+        _guard.userDisconnect();
         reconnectNote = null;
         lastError = tr('VPN включён в другом приложении — Nexus отключился. Нажмите «Подключить», чтобы вернуть его');
         notifyListeners();
@@ -997,8 +1004,20 @@ class AppState extends ChangeNotifier {
   void _onCoreState(ConnState s) {
     // VPN подняли плиткой или виджетом, пока Nexus был закрыт: держим его
     // так же, как после нажатия «Подключить».
-    if (s == ConnState.connected && state == ConnState.disconnected) {
-      _wantConnected = true;
+    if (s == ConnState.connected &&
+        (state == ConnState.disconnected || state == ConnState.disconnecting) &&
+        !_wantConnected) {
+      if (!_guard.adoptExternal()) {
+        // Запоздавший ответ на отменённое подключение: человек уже нажал
+        // «Отключить» — останавливаем ядро, а не показываем «Подключено».
+        core.note(tr('Подключение отменено — останавливаю ядро'));
+        unawaited(_guard.serial(() => core.disconnect()).catchError((_) {}));
+        return;
+      }
+    }
+    if (s == ConnState.connected && _reselect) {
+      _reselect = false;
+      Future.microtask(_restartCore);
     }
     if (s != ConnState.connecting) _connectGuard?.cancel();
     if (s == ConnState.connected) unawaited(refreshBattery());
@@ -1181,7 +1200,8 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> _connect({required bool keepFailover, required bool auto}) async {
-    _wantConnected = true;
+    final gen = _guard.beginConnect();
+    _reselect = false;
     if (!auto) {
       _retry = 0;
       _retryTimer?.cancel();
@@ -1218,12 +1238,21 @@ class AppState extends ChangeNotifier {
       if (state == ConnState.connecting) _onCoreState(ConnState.disconnected);
     });
     try {
-      await core.connect(
-        remark: settings.autoMode ? tr('Nexus · Авто') : s.cleanName,
-        config: settings.autoMode ? _autoConfig(s) : _configFor(s),
-        settings: settings,
-      );
+      final remark = settings.autoMode ? tr('Nexus · Авто') : s.cleanName;
+      final config = settings.autoMode ? _autoConfig(s) : _configFor(s);
+      await _guard.serial(() async {
+        // Пока ждали очереди, человек нажал «Отключить» или начал новую
+        // попытку — эту не запускаем вовсе.
+        if (!_guard.isCurrent(gen)) return;
+        await core.connect(remark: remark, config: config, settings: settings);
+      });
+      if (!_guard.isCurrent(gen) && !_wantConnected) {
+        // Отменили, пока ядро поднималось: останавливаем его.
+        await _guard.serial(() => core.disconnect()).catchError((_) {});
+      }
     } catch (e) {
+      // Ошибка устаревшей попытки — уже не важна.
+      if (!_guard.isCurrent(gen)) return;
       state = ConnState.disconnected;
       if (auto) {
         _scheduleReconnect();
@@ -1235,7 +1264,8 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> disconnect() async {
-    _wantConnected = false;
+    _guard.userDisconnect();
+    _reselect = false;
     _connectGuard?.cancel();
     _retryTimer?.cancel();
     _stopHealth();
@@ -1244,6 +1274,9 @@ class AppState extends ChangeNotifier {
     state = ConnState.disconnecting;
     notifyListeners();
     try {
+      // Не в очередь: если подключение зависло (окно разрешения, сеть),
+      // «Отключить» должно сработать сразу. Подключение, закончившееся
+      // позже, увидит, что устарело, и остановит ядро само.
       await core.disconnect();
     } catch (e) {
       lastError = _msg(e);
@@ -1263,7 +1296,12 @@ class AppState extends ChangeNotifier {
     selectedId = s.id;
     _save();
     notifyListeners();
-    if (state == ConnState.connected) await _restartCore();
+    if (state == ConnState.connected) {
+      await _restartCore();
+    } else if (state == ConnState.connecting) {
+      // Подключение к прошлому серверу уже идёт — после него переключимся.
+      _reselect = true;
+    }
     return wasAuto;
   }
 
