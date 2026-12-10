@@ -22,6 +22,12 @@ import '../../platform/win_admin.dart';
 import '../rollback_sheet.dart';
 import 'apps_screen.dart';
 import '../../l10n.dart';
+import '../../services/support_report.dart';
+import '../../services/xray_errors.dart';
+import '../../services/server_score.dart';
+import 'rules_screen.dart';
+import '../profiles_sheet.dart';
+import '../sync_sheet.dart';
 import '../../platform/secure_clipboard.dart';
 import '../../platform/keyring_box.dart';
 
@@ -29,78 +35,9 @@ import '../../platform/keyring_box.dart';
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
 
-  /// Свои правила маршрутизации: сайты/IP через VPN и напрямую.
-  Future<void> _editRules(BuildContext context) async {
-    final app = AppScope.read(context);
-    final viaVpn =
-        TextEditingController(text: app.settings.customProxy.join('\n'));
-    final direct =
-        TextEditingController(text: app.settings.customDirect.join('\n'));
-    InputDecoration deco(String hint) => InputDecoration(
-          hintText: hint,
-          hintStyle: TextStyle(color: NX.text3, fontSize: NXFont.body),
-        );
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: Text(tr('Свои правила')),
-        content: SizedBox(
-          width: 440,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                    tr('По одному сайту или IP в строке. Поддомены входят автоматически: «ozon.ru» — это и «www.ozon.ru». Свои правила важнее режима маршрутизации.'),
-                    style: TextStyle(color: NX.text2, fontSize: NXFont.sub)),
-                const SizedBox(height: 14),
-                Text(tr('Всегда через VPN'),
-                    style: TextStyle(fontWeight: FontWeight.w700)),
-                const SizedBox(height: 6),
-                TextField(
-                  controller: viaVpn,
-                  minLines: 3,
-                  maxLines: 6,
-                  decoration: deco('example.com'),
-                ),
-                const SizedBox(height: 14),
-                Text(tr('Всегда напрямую'),
-                    style: TextStyle(fontWeight: FontWeight.w700)),
-                const SizedBox(height: 6),
-                TextField(
-                  controller: direct,
-                  minLines: 3,
-                  maxLines: 6,
-                  decoration: deco('bank.ru\n192.168.0.0/16'),
-                ),
-              ],
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(c, false),
-              child: Text(tr('Отмена'))),
-          FilledButton(
-              onPressed: () => Navigator.pop(c, true),
-              child: Text(tr('Сохранить'))),
-        ],
-      ),
-    );
-    final p = parseRuleList(viaVpn.text), d = parseRuleList(direct.text);
-    viaVpn.dispose();
-    direct.dispose();
-    if (ok != true) return;
-    app.updateSettings((s) {
-      s.customProxy = p;
-      s.customDirect = d;
-    });
-    await app.reconnectIfActive();
-    if (context.mounted) {
-      toast(context, tr('Сохранено: через VPN {0}, напрямую {1}', [p.length, d.length]));
-    }
-  }
+  /// Свои правила маршрутизации и инспектор маршрутов — отдельный экран.
+  Future<void> _editRules(BuildContext context) => Navigator.of(context)
+      .push(MaterialPageRoute<void>(builder: (_) => const RulesScreen()));
 
   /// Windows: программы через VPN или напрямую (по имени процесса).
   Future<void> _editApps(BuildContext context) async {
@@ -338,6 +275,31 @@ class SettingsScreen extends StatelessWidget {
               ),
             ),
           sec(tr('Маршрутизация')),
+          // Профили: наборы настроек маршрутизации, DNS и защиты.
+          if (pro)
+            NeonCard(
+              onTap: () => showProfilesSheet(context),
+              child: Row(children: [
+                Icon(Icons.tune_rounded, color: NX.violet, size: 21),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(tr('Профили подключения'),
+                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: NXFont.title)),
+                    const SizedBox(height: 2),
+                    Text(
+                        app.activeProfile == null
+                            ? tr('Игры, видео, работа, приватность — набор настроек в одно касание')
+                            : tr('Сейчас: {0}{1}', [
+                                app.activeProfile!.name,
+                                app.profileModified ? tr(' (изменён)') : '',
+                              ]),
+                        style: TextStyle(color: NX.text2, fontSize: NXFont.sub)),
+                  ]),
+                ),
+                Icon(Icons.chevron_right_rounded, color: NX.text3),
+              ]),
+            ),
           routeOption(
             RoutingMode.smart,
             tr('Умный режим'),
@@ -368,9 +330,9 @@ class SettingsScreen extends StatelessWidget {
                               fontWeight: FontWeight.w700, fontSize: NXFont.title)),
                       const SizedBox(height: 2),
                       Text(
-                        st.customProxy.isEmpty && st.customDirect.isEmpty
-                            ? tr('Выберите сайты, которые всегда идут через VPN или напрямую')
-                            : tr('Через VPN: {0} · напрямую: {1}', [st.customProxy.length, st.customDirect.length]),
+                        st.rules.isEmpty
+                            ? tr('Сайты, IP, страны и программы — через VPN, напрямую или блок. Проверка «куда пойдёт адрес»')
+                            : tr('Правил: {0} · проверка «куда пойдёт адрес»', [st.rules.length]),
                         style:
                             TextStyle(color: NX.text2, fontSize: NXFont.sub),
                       ),
@@ -916,6 +878,42 @@ class SettingsScreen extends StatelessWidget {
                   (v) => app.updateSettings((s) => s.autoFailover = v),
                 ),
                 const Divider(height: 14),
+                // Как выбирать «лучший сервер» и порядок серверов в «Авто».
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(children: [
+                        Icon(Icons.insights_rounded, color: NX.violet, size: 21),
+                        const SizedBox(width: 14),
+                        Text(tr('Выбор лучшего сервера'),
+                            style: const TextStyle(
+                                fontWeight: FontWeight.w700, fontSize: NXFont.title)),
+                      ]),
+                      const SizedBox(height: 4),
+                      Padding(
+                        padding: const EdgeInsets.only(left: 35),
+                        child: Text(app.pickProfile.hint,
+                            style: TextStyle(color: NX.text2, fontSize: NXFont.sub)),
+                      ),
+                      const SizedBox(height: 8),
+                      Padding(
+                        padding: const EdgeInsets.only(left: 35),
+                        child: Wrap(spacing: 6, runSpacing: 6, children: [
+                          for (final p in PickProfile.values)
+                            ChoiceChip(
+                              label: Text(p.title),
+                              selected: app.pickProfile == p,
+                              onSelected: (_) =>
+                                  app.updateSettings((s) => s.pickProfile = p.name),
+                            ),
+                        ]),
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 14),
                 switchRow(
                   Icons.sync_rounded,
                   tr('Обновлять подписки'),
@@ -1187,6 +1185,15 @@ class SettingsScreen extends StatelessWidget {
                   onTap: () => showBackupExport(context),
                 ),
                 ],
+                const Divider(height: 6),
+                _NavRow(
+                  icon: Icons.sync_rounded,
+                  title: tr('Синхронизация между устройствами'),
+                  subtitle: app.syncOn
+                      ? (app.syncStatus ?? tr('Включена'))
+                      : tr('Подписки, правила и профили на всех устройствах. Шифруется на устройстве'),
+                  onTap: () => showSyncSheet(context),
+                ),
               ],
             ),
           ),
@@ -1354,14 +1361,36 @@ class SettingsScreen extends StatelessWidget {
     final lines = await app.core.fetchLogs();
     if (!context.mounted) return;
     final text = lines.isEmpty ? tr('Журнал пуст') : lines.join('\n');
+    // Последняя узнанная ошибка ядра — понятным языком.
+    final hint = explainXrayTail(lines.length > 40 ? lines.sublist(lines.length - 40) : lines);
     await showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(tr('Журнал ядра')),
         content: SizedBox(
           width: 560,
-          height: 360,
-          child: Container(
+          height: hint == null ? 360 : 440,
+          child: Column(children: [
+          if (hint != null) ...[
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: NX.warn.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: NX.warn.withValues(alpha: 0.35)),
+              ),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Icon(Icons.lightbulb_outline_rounded, color: NX.warn, size: 18),
+                const SizedBox(width: 8),
+                Expanded(
+                    child: Text(hint,
+                        style: TextStyle(fontSize: NXFont.sub, color: NX.text, height: 1.35))),
+              ]),
+            ),
+            const SizedBox(height: 10),
+          ],
+          Expanded(child: Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
               color: NX.bg,
@@ -1374,12 +1403,14 @@ class SettingsScreen extends StatelessWidget {
                   style: const TextStyle(
                       fontFamily: 'monospace', fontSize: NXFont.caption, height: 1.4)),
             ),
-          ),
+          )),
+          ]),
         ),
         actions: [
           TextButton(
             onPressed: () {
-              Clipboard.setData(ClipboardData(text: text));
+              // Копия — без ключей и токенов: её часто пересылают в чат поддержки.
+              Clipboard.setData(ClipboardData(text: redactSecrets(text)));
               Navigator.pop(ctx);
             },
             child: Text(tr('Скопировать')),

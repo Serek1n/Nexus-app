@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../services/session_log.dart';
 import '../../services/traffic_log.dart';
 import '../app_scope.dart';
 import '../theme.dart';
@@ -149,6 +150,8 @@ class _TrafficScreenState extends State<TrafficScreen> {
                       ],
                     ),
                   ),
+                  ..._periods(log, now),
+                  ..._sessions(app.sessions, now),
                   const SizedBox(height: 10),
                   Text(
                     tr('Считается только трафик через VPN, данные хранятся на этом устройстве. Оператор и провайдер могут считать иначе.'),
@@ -180,6 +183,7 @@ class _TrafficScreenState extends State<TrafficScreen> {
                               );
                               if (ok == true) {
                                 log.clear();
+                                app.clearSessions();
                                 setState(() => _picked = null);
                               }
                             },
@@ -197,6 +201,165 @@ class _TrafficScreenState extends State<TrafficScreen> {
       ),
     );
   }
+}
+
+/// Сравнение периодов: эта неделя и прошлая, этот месяц и прошлый (до
+/// того же дня, чтобы сравнение было честным).
+List<Widget> _periods(TrafficLog log, DateTime now) {
+  int sum(DateTime from, DateTime to) {
+    var t = 0;
+    for (var d = from; !d.isAfter(to); d = DateTime(d.year, d.month, d.day + 1)) {
+      final v = log.days[TrafficLog.dayKey(d)];
+      if (v != null) t += v.$1 + v.$2;
+    }
+    return t;
+  }
+
+  final today = DateTime(now.year, now.month, now.day);
+  final weekStart = today.subtract(Duration(days: today.weekday - 1));
+  final thisWeek = sum(weekStart, today);
+  final lastWeek = sum(weekStart.subtract(const Duration(days: 7)),
+      today.subtract(const Duration(days: 7)));
+  final monthStart = DateTime(now.year, now.month);
+  final prevMonth = DateTime(now.year, now.month - 1);
+  final prevEnd = DateTime(prevMonth.year, prevMonth.month,
+      today.day.clamp(1, DateTime(now.year, now.month, 0).day));
+  final thisMonth = sum(monthStart, today);
+  final lastMonth = sum(prevMonth, prevEnd);
+
+  Widget row(String label, int cur, int prev) {
+    final diff = prev == 0 ? null : ((cur - prev) * 100 / prev).round();
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(children: [
+        Expanded(child: Text(label, style: TextStyle(color: NX.text2))),
+        Text(fmtBytes(cur), style: const TextStyle(fontWeight: FontWeight.w700)),
+        const SizedBox(width: 10),
+        SizedBox(
+          width: 86,
+          child: Text(
+            diff == null
+                ? tr('нет данных')
+                : '${diff >= 0 ? '+' : ''}$diff% ${tr('к прошлому')}',
+            textAlign: TextAlign.right,
+            style: TextStyle(color: NX.text3, fontSize: NXFont.caption),
+          ),
+        ),
+      ]),
+    );
+  }
+
+  return [
+    SectionTitle(tr('Сравнение')),
+    NeonCard(
+      padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
+      child: Column(children: [
+        row(tr('Эта неделя'), thisWeek, lastWeek),
+        const Divider(height: 1),
+        row(tr('Этот месяц (по {0}-е)', [today.day]), thisMonth, lastMonth),
+      ]),
+    ),
+  ];
+}
+
+String _dur(Duration d) => d.inHours > 0
+    ? tr('{0} ч {1} мин', [d.inHours, d.inMinutes % 60])
+    : tr('{0} мин', [d.inMinutes]);
+
+/// История подключений, причины разрывов и серверы за 30 дней.
+List<Widget> _sessions(SessionLog log, DateTime now) {
+  final from = now.subtract(const Duration(days: 30));
+  final reasons = log.reasons(from);
+  final servers = log.servers(from);
+  final recent = log.sessions.reversed.take(15).toList();
+  if (recent.isEmpty) {
+    return [
+      SectionTitle(tr('История подключений')),
+      Text(tr('Пока пусто — сессии появятся после первого подключения'),
+          style: TextStyle(color: NX.text3, fontSize: NXFont.sub)),
+    ];
+  }
+  final totalReasons = reasons.values.fold(0, (a, b) => a + b);
+  return [
+    SectionTitle(tr('Серверы за 30 дней')),
+    NeonCard(
+      padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
+      child: Column(children: [
+        for (final (name, bytes, time) in servers.take(8))
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Row(children: [
+              Expanded(
+                  child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis)),
+              Text(fmtBytes(bytes), style: const TextStyle(fontWeight: FontWeight.w700)),
+              const SizedBox(width: 10),
+              SizedBox(
+                width: 80,
+                child: Text(_dur(time),
+                    textAlign: TextAlign.right,
+                    style: TextStyle(color: NX.text3, fontSize: NXFont.caption)),
+              ),
+            ]),
+          ),
+      ]),
+    ),
+    SectionTitle(tr('Почему заканчивались сессии')),
+    NeonCard(
+      padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
+      child: Column(children: [
+        for (final e in (reasons.entries.toList()..sort((a, b) => b.value.compareTo(a.value))))
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Row(children: [
+              Expanded(child: Text(e.key.title)),
+              Text('${e.value}', style: const TextStyle(fontWeight: FontWeight.w700)),
+              const SizedBox(width: 8),
+              SizedBox(
+                width: 44,
+                child: Text('${(e.value * 100 / totalReasons).round()}%',
+                    textAlign: TextAlign.right,
+                    style: TextStyle(color: NX.text3, fontSize: NXFont.caption)),
+              ),
+            ]),
+          ),
+      ]),
+    ),
+    SectionTitle(tr('История подключений')),
+    NeonCard(
+      padding: const EdgeInsets.fromLTRB(14, 4, 14, 4),
+      child: Column(children: [
+        for (var i = 0; i < recent.length; i++) ...[
+          if (i > 0) const Divider(height: 1),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(recent[i].server,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 2),
+                  Text(
+                      '${recent[i].start.day}.${recent[i].start.month.toString().padLeft(2, '0')} '
+                      '${recent[i].start.hour.toString().padLeft(2, '0')}:${recent[i].start.minute.toString().padLeft(2, '0')}'
+                      ' · ${_dur(recent[i].length)} · ${recent[i].reason.title}',
+                      style: TextStyle(color: NX.text3, fontSize: NXFont.caption)),
+                ]),
+              ),
+              Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                Text('↓ ${fmtBytes(recent[i].down)}',
+                    style: TextStyle(color: NX.text2, fontSize: NXFont.sub)),
+                if (recent[i].avgPing != null)
+                  Text(tr('{0} мс в среднем', [recent[i].avgPing]),
+                      style: TextStyle(color: NX.text3, fontSize: NXFont.caption)),
+              ]),
+            ]),
+          ),
+        ],
+      ]),
+    ),
+  ];
 }
 
 class _Bar extends StatelessWidget {

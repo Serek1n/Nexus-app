@@ -215,4 +215,23 @@ void main() {
     expect(rules.last['outboundTag'], 'direct');
     expect(rules.last['network'], 'tcp,udp');
   });
+
+  test('DNS из туннеля — во встроенный DNS ядра, правило первое (NET-10)', () {
+    final cfg = _cfg(_vless, routing: RoutingMode.smart);
+    addDnsHijack(cfg, 'tun');
+    addDnsHijack(cfg, 'tun'); // повторно — без дублей
+    final rules = (cfg['routing']['rules'] as List).cast<Map>();
+    expect(rules.first['inboundTag'], ['tun']);
+    expect(rules.first['port'], '53');
+    expect(rules.first['outboundTag'], 'dns-out');
+    expect(rules.where((r) => r['outboundTag'] == 'dns-out').length, 1);
+    final obs = (cfg['outbounds'] as List).cast<Map>();
+    expect(obs.where((o) => o['tag'] == 'dns-out').length, 1);
+    // Ни одно правило не отправляет DNS напрямую.
+    expect(
+        rules.any((r) =>
+            r['outboundTag'] == 'direct' &&
+            '${r['port'] ?? ''}'.contains('53')),
+        isFalse);
+  });
 }

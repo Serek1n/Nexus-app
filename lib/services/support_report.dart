@@ -16,5 +16,19 @@ String redactSecrets(String text) {
       RegExp(r'\b(password|pass|auth|pbk|sid|obfs-password|token|publickey|presharedkey|private_key|secretkey)=([^&\s;,]+)',
           caseSensitive: false),
       (m) => '${m[1]}=<скрыто>');
+  // То же в JSON-форме: кусок конфига ядра в тексте ошибки
+  // («"password":"…"», «"secretKey": "…"»).
+  t = t.replaceAllMapped(
+      RegExp(
+          r'"(password|pass|auth|id|user|secretKey|privateKey|preSharedKey|publicKey|shortId|token|seed)"\s*:\s*"[^"]*"',
+          caseSensitive: false),
+      (m) => '"${m[1]}":"<скрыто>"');
+  // Ключи WireGuard и Reality — base64 на 43–44 символа.
+  t = t.replaceAll(RegExp(r'(?<![A-Za-z0-9+/_-])[A-Za-z0-9+/_-]{43}={0,1}(?![A-Za-z0-9+/_=-])'),
+      '<ключ>');
+  // Bearer-токены (вход через бота) и Authorization.
+  t = t.replaceAllMapped(
+      RegExp(r'(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}', caseSensitive: false),
+      (m) => '${m[1]} <скрыто>');
   return t;
 }

@@ -11,6 +11,13 @@ import '../changelog.dart' show appVersion, appVersionLabel;
 import '../core/vpn_core.dart';
 import '../ui/theme.dart' show NX, Season;
 import '../services/account_link.dart';
+import 'connection_guard.dart';
+import '../services/server_score.dart';
+import '../services/route_inspector.dart';
+import '../services/session_log.dart';
+import '../services/conn_profiles.dart';
+import '../services/route_rules.dart';
+import '../services/settings_sync.dart';
 import '../services/pin.dart';
 import '../services/deep_links.dart';
 import '../services/app_updater.dart';
@@ -88,6 +95,308 @@ class AppState extends ChangeNotifier {
 
   /// Трафик через VPN по дням.
   final traffic = TrafficLog();
+
+  /// История серверов (задержка, потери, исходы подключений) — для оценки
+  /// и выбора лучшего (server_score.dart).
+  final serverBook = ServerStatsBook();
+
+  /// Журнал сессий: сервер, трафик, причина окончания (session_log.dart).
+  final sessions = SessionLog();
+
+  /// Почему сейчас закончится сессия (ставится перед отключением).
+  EndReason? _endReason;
+
+  String get _sessionName =>
+      settings.autoMode ? tr('Авто') : (selected?.cleanName ?? '—');
+
+  void clearSessions() {
+    sessions.sessions.clear();
+    _prefs.setString('sessionLog', sessions.encode());
+  }
+
+  void _endSession(EndReason reason) {
+    final st = statsNotifier.value;
+    if (sessions.end(reason, down: st.download, up: st.upload) != null) {
+      _prefs.setString('sessionLog', sessions.encode());
+    }
+  }
+  Timer? _bookSave;
+
+  void _saveBookSoon() {
+    if (_bookSave?.isActive ?? false) return;
+    _bookSave = Timer(const Duration(seconds: 20),
+        () => _prefs.setString('serverStats', serverBook.encode()));
+  }
+
+  void _noteLatency(ServerProfile s, int? ms) {
+    if (ms == null) return;
+    serverBook.of(s.aliasKey).addLatency(ms);
+    _saveBookSoon();
+  }
+
+  /// Инспектор маршрутов: куда пойдёт [input] (домен или IP) с текущими
+  /// настройками и выбранным сервером.
+  Future<RouteVerdict> inspectRoute(String input) async {
+    final s = selected;
+    if (s == null) throw Exception(tr('Сначала добавьте подписку или сервер'));
+    final cfg = jsonDecode(settings.autoMode ? _autoConfig(s) : _configFor(s))
+        as Map<String, dynamic>;
+    final tunnel = isIos ||
+        (!isDesktop && settings.androidVpnMode) ||
+        (isDesktop && settings.windowsTun);
+    return RouteInspector(geoDir: core.geoDir, tunnel: tunnel).inspect(
+      cfg,
+      input,
+      resolve: (d) async => [
+        for (final a in await InternetAddress.lookup(d).timeout(const Duration(seconds: 5)))
+          a.address
+      ],
+    );
+  }
+
+  // ───────────── синхронизация между устройствами (settings_sync.dart) ─────────────
+
+  SyncCrypto? _sync;
+  Timer? _syncTimer, _syncPull;
+  bool syncBusy = false;
+
+  /// Последняя синхронизация или её ошибка — для строки в настройках.
+  String? syncStatus;
+
+  /// Подписка, через бота которой идёт синхронизация (первая привязанная).
+  Subscription? get syncAccount => subscriptions.where((x) => x.linked).firstOrNull;
+
+  bool get syncOn => _sync != null && syncAccount != null;
+
+  Future<void> _loadSync() async {
+    try {
+      final raw = await _readSecret('syncPass');
+      final j = jsonDecode(raw);
+      if (j is Map && j['p'] is String) _sync = SyncCrypto(j['p'] as String);
+    } catch (_) {}
+  }
+
+  /// Включить синхронизацию с паролем [password] (одинаковым на всех
+  /// устройствах) и сразу синхронизировать.
+  Future<void> enableSync(String password) async {
+    if (password.length < 8) throw Exception(tr('Пароль — не короче 8 символов'));
+    if (syncAccount == null) {
+      throw Exception(tr('Сначала войдите через Discord или Telegram — синхронизация идёт через бота'));
+    }
+    final c = SyncCrypto(password);
+    // Пароль проверяем на данных, которые уже лежат у бота.
+    final acc = syncAccount!;
+    final (_, blob) = await SyncApi.pull(acc.linkApi!, acc.linkToken!);
+    if (blob != null && await c.open(blob) == null) {
+      throw Exception(tr('Пароль не подходит к данным, уже сохранённым другим устройством'));
+    }
+    _sync = c;
+    _syncSig = _syncSignature();
+    await _writeSecret('syncPass', jsonEncode({'p': password}));
+    await syncNow();
+  }
+
+  Future<void> disableSync({bool wipe = false}) async {
+    final acc = syncAccount;
+    _sync = null;
+    _syncTimer?.cancel();
+    await _prefs.remove('syncPass');
+    _prefs.remove('syncVer');
+    syncStatus = null;
+    notifyListeners();
+    if (wipe && acc != null && acc.linked) {
+      await SyncApi.delete(acc.linkApi!, acc.linkToken!);
+    }
+  }
+
+  /// Что синхронизируется: подписки (ссылки), избранное, свои правила,
+  /// профили, названия серверов и вид интерфейса. Ключи серверов,
+  /// PIN и токены устройств — нет.
+  Map<String, dynamic> _syncPayload() => {
+        'v': 1,
+        't': _prefs.getInt('syncChangedAt') ?? 0,
+        'subs': [
+          for (final x in subscriptions) {'url': x.url, 'title': x.title}
+        ],
+        'favorites': settings.favorites,
+        'rules': settings.rules.map((r) => r.toJson()).toList(),
+        'profiles': settings.profiles.map((p) => p.toJson()).toList(),
+        'aliases': settings.aliases,
+        'pick': settings.pickProfile,
+        'ui': {'theme': settings.theme, 'pro': settings.proMode},
+      };
+
+  Future<void> _applySync(Map<String, dynamic> d) async {
+    _syncApplying = true;
+    try {
+      await _applySyncInner(d);
+    } finally {
+      _syncApplying = false;
+      _syncSig = _syncSignature();
+    }
+  }
+
+  Future<void> _applySyncInner(Map<String, dynamic> d) async {
+    final rules = ((d['rules'] as List?) ?? const [])
+        .map(RouteRule.fromJson)
+        .whereType<RouteRule>()
+        .toList();
+    final profiles = ((d['profiles'] as List?) ?? const [])
+        .map(ConnProfile.fromJson)
+        .whereType<ConnProfile>()
+        .toList();
+    final ui = (d['ui'] as Map?) ?? const {};
+    settings
+      ..favorites = ((d['favorites'] as List?) ?? const []).whereType<String>().toList()
+      ..profiles = profiles
+      ..aliases = ((d['aliases'] as Map?) ?? const {})
+          .map((k, v) => MapEntry('$k', '$v'))
+      ..pickProfile = d['pick'] as String? ?? settings.pickProfile
+      ..theme = ui['theme'] as String? ?? settings.theme
+      ..proMode = ui['pro'] as bool? ?? settings.proMode;
+    settings.setRules(rules);
+    _applyAliases();
+    _save();
+    // Новые подписки с других устройств — добавляем (свои не удаляем).
+    final have = subscriptions.map((x) => subKey(x.url)).toSet();
+    for (final m in ((d['subs'] as List?) ?? const []).whereType<Map>()) {
+      final url = m['url'];
+      if (url is String && isHttpUrl(url) && !have.contains(subKey(url))) {
+        try {
+          final sub = await addSubscription(url);
+          if (m['title'] is String) sub.title = m['title'] as String;
+        } catch (_) {}
+      }
+    }
+    applyTheme();
+    notifyListeners();
+  }
+
+  /// Забрать изменения других устройств, объединить и отправить свои.
+  Future<void> syncNow() async {
+    final c = _sync, acc = syncAccount;
+    if (c == null || acc == null || !acc.linked || syncBusy) return;
+    syncBusy = true;
+    notifyListeners();
+    try {
+      for (var attempt = 0; attempt < 3; attempt++) {
+        final (ver, blob) = await SyncApi.pull(acc.linkApi!, acc.linkToken!);
+        var data = _syncPayload();
+        if (blob != null) {
+          final remote = await c.open(blob);
+          if (remote == null) {
+            throw Exception(tr('Пароль синхронизации не подходит к данным у бота — введите его заново'));
+          }
+          final merged = mergeSync(data, remote);
+          if (jsonEncode(merged) != jsonEncode(data)) {
+            await _applySync(merged);
+            data = _syncPayload()..['t'] = merged['t'];
+          }
+        }
+        if (blob != null && ver == (_prefs.getInt('syncVer') ?? -1) &&
+            (_prefs.getInt('syncChangedAt') ?? 0) <= (_prefs.getInt('syncPushedAt') ?? 0)) {
+          break; // у бота уже наша версия
+        }
+        try {
+          final nv = await SyncApi.push(acc.linkApi!, acc.linkToken!, await c.seal(data), ver);
+          await _prefs.setInt('syncVer', nv);
+          _syncSig = _syncSignature();
+          await _prefs.setInt('syncPushedAt', (data['t'] as num?)?.toInt() ?? 0);
+          break;
+        } on SyncConflict {
+          continue; // кто-то успел раньше — забираем и объединяем заново
+        }
+      }
+      syncStatus = tr('Синхронизировано {0}', [_hhmm(DateTime.now())]);
+    } on LinkRevoked {
+      syncStatus = tr('Устройство отключено в боте — синхронизация остановлена');
+    } catch (e) {
+      syncStatus = _msg(e);
+    } finally {
+      syncBusy = false;
+      notifyListeners();
+    }
+  }
+
+  static String _hhmm(DateTime t) =>
+      '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+
+  String? _syncSig;
+  bool _syncApplying = false;
+
+  String _syncSignature() => jsonEncode(_syncPayload()..remove('t'));
+
+  /// Вызывается при каждом сохранении: если синхронизируемое изменилось —
+  /// отметить время и отправить через 20 с.
+  void _syncCheck() {
+    if (_sync == null || _syncApplying) return;
+    final sig = _syncSignature();
+    if (_syncSig == null) {
+      _syncSig = sig;
+      return;
+    }
+    if (sig == _syncSig) return;
+    _syncSig = sig;
+    _prefs.setInt('syncChangedAt', DateTime.now().millisecondsSinceEpoch);
+    _syncTimer?.cancel();
+    _syncTimer = Timer(const Duration(seconds: 20), syncNow);
+  }
+
+  // ───────────── профили подключения (conn_profiles.dart) ─────────────
+
+  ConnProfile? get activeProfile => settings.profiles
+      .where((p) => p.id == settings.activeProfile)
+      .firstOrNull;
+
+  /// Настройки поменяли после выбора профиля.
+  bool get profileModified => activeProfile?.differsFrom(settings) ?? false;
+
+  Future<void> applyProfile(ConnProfile p) async {
+    updateSettings((s) {
+      p.applyTo(s);
+      s.activeProfile = p.id;
+    });
+    await reconnectIfActive();
+  }
+
+  /// Сохранить текущие настройки как профиль (новый или поверх [id]).
+  ConnProfile saveProfile(String name, {String? id}) {
+    final pid = id ?? 'p${DateTime.now().millisecondsSinceEpoch}';
+    final p = ConnProfile.capture(settings, id: pid, name: name.trim().isEmpty ? tr('Профиль') : name.trim());
+    updateSettings((s) {
+      final i = s.profiles.indexWhere((x) => x.id == pid);
+      if (i >= 0) {
+        s.profiles[i] = p;
+      } else {
+        s.profiles.add(p);
+      }
+      s.activeProfile = pid;
+    });
+    return p;
+  }
+
+  void addProfileTemplate(ConnProfile t) {
+    updateSettings((s) {
+      final id = '${t.id}-${DateTime.now().millisecondsSinceEpoch}';
+      s.profiles.add(ConnProfile.fromJson({...t.toJson(), 'id': id})!);
+    });
+  }
+
+  void renameProfile(ConnProfile p, String name) =>
+      updateSettings((_) => p.name = name.trim().isEmpty ? p.name : name.trim());
+
+  void deleteProfile(ConnProfile p) => updateSettings((s) {
+        s.profiles.removeWhere((x) => x.id == p.id);
+        if (s.activeProfile == p.id) s.activeProfile = null;
+      });
+
+  /// Последний выбор «лучшего сервера»: сервер и почему он.
+  (ServerProfile, ServerScore)? lastPick;
+
+  PickProfile get pickProfile => PickProfileInfo.parse(settings.pickProfile);
+
+  ServerScore scoreOf(ServerProfile s) =>
+      scoreServer(s, serverBook.byKey[s.aliasKey], pickProfile);
   Timer? _subTimer, _updTimer, _startPing;
 
   bool get isDesktop =>
@@ -147,6 +456,9 @@ class AppState extends ChangeNotifier {
       unawaited(AndroidSystem.hideInRecents(pinEnabled));
     }
     traffic.load(_prefs);
+    serverBook.decode(_prefs.getString('serverStats'));
+    sessions.decode(_prefs.getString('sessionLog'));
+    await _loadSync();
     try {
       final rawSubs = jsonDecode(await _readSecret('subscriptions'));
       final subs = rawSubs is Map ? (rawSubs['items'] as List? ?? []) : rawSubs as List;
@@ -207,6 +519,12 @@ class AppState extends ChangeNotifier {
     }
     if (settings.autoUpdateOnStart && subscriptions.isNotEmpty) {
       unawaited(refreshAll(silent: true));
+    }
+
+    // Синхронизация настроек: забрать изменения других устройств.
+    if (_sync != null) {
+      _syncSig = _syncSignature();
+      _syncPull = Timer(const Duration(seconds: 6), syncNow);
     }
 
     // Пока приложение открыто — обновляем подписки раз в 6 часов.
@@ -443,6 +761,7 @@ class AppState extends ChangeNotifier {
   }
 
   void _save() {
+    _syncCheck();
     // С PIN-кодом подписки сохраняются вместе с его отпечатком в одном
     // зашифрованном блоке: стереть PIN из файла настроек, не потеряв
     // подписки, нельзя.
@@ -613,6 +932,10 @@ class AppState extends ChangeNotifier {
       } catch (_) {
         s.mbps = 0;
       }
+      if ((s.mbps ?? 0) > 0) {
+        serverBook.of(s.aliasKey).mbps = s.mbps;
+        _saveBookSoon();
+      }
       done++;
       speedAllProgress = (done, list.length);
       notifyListeners();
@@ -660,7 +983,7 @@ class AppState extends ChangeNotifier {
     if (_failoverTried.length > 3) {
       failoverNote = null;
       lastError = tr('Ни один сервер не отвечает — проверьте интернет или подписку');
-      _wantConnected = false;
+      _guard.userDisconnect();
       reconnectNote = null;
       notifyListeners();
       return;
@@ -687,8 +1010,17 @@ class AppState extends ChangeNotifier {
   /// Nexus, на Android новый интерфейс VPN поднимается поверх старого —
   /// трафик не успевает выйти в сеть напрямую. iOS пока переподключается.
   Future<void> _restartCore({bool keepFailover = false}) async {
+    if (state == ConnState.connected) {
+      _endReason ??= EndReason.switched;
+      if (core.swapsInPlace && !core.blocked) {
+        // Смена на месте: «отключено» не придёт — закрываем сессию сами.
+        _endSession(_endReason!);
+        _endReason = null;
+        sessions.begin(_sessionName);
+      }
+    }
     if (!core.swapsInPlace || core.blocked) {
-      await core.disconnect();
+      await _guard.serial(() => core.disconnect());
       await Future.delayed(const Duration(milliseconds: 400));
     }
     await connect(keepFailover: keepFailover, force: !keepFailover);
@@ -697,7 +1029,13 @@ class AppState extends ChangeNotifier {
   // ───────────── стабильность: автопереподключение и проверка канала ─────────────
 
   /// Пользователь хочет быть подключённым (нажал «Подключить» и не нажимал «Отключить»).
-  bool _wantConnected = false;
+  bool get _wantConnected => _guard.wantConnected;
+
+  /// Очередь операций с ядром и намерение пользователя (NET-11).
+  final _guard = ConnectionGuard();
+
+  /// Сервер сменили, пока шло подключение: после него переподключаемся.
+  bool _reselect = false;
   int _retry = 0;
   Timer? _retryTimer, _healthTimer;
   int _healthFails = 0;
@@ -734,7 +1072,7 @@ class AppState extends ChangeNotifier {
         if (settings.autoFailover && servers.length > 1) {
           await _failover(s);
         } else {
-          _wantConnected = false;
+          _guard.userDisconnect();
           lastError = tr('Не удаётся подключиться к «{0}». Попробуйте другой сервер', [s.cleanName]);
           notifyListeners();
         }
@@ -745,8 +1083,9 @@ class AppState extends ChangeNotifier {
       if (!isDesktop &&
           settings.androidVpnMode &&
           !await AndroidSystem.vpnPrepared()) {
-        _wantConnected = false;
+        _guard.userDisconnect();
         reconnectNote = null;
+        _endReason = EndReason.system;
         lastError = tr('VPN включён в другом приложении — Nexus отключился. Нажмите «Подключить», чтобы вернуть его');
         notifyListeners();
         return;
@@ -907,8 +1246,10 @@ class AppState extends ChangeNotifier {
     }
     final d = await core.connectedDelay(s);
     if (state != ConnState.connected) return;
+    if (!settings.autoMode) _noteLatency(s, d);
     if (d <= 0) core.note(tr('Проверка канала: «{0}» не ответил', [s.cleanName]));
     if (d > 0) {
+      sessions.notePing(d);
       _healthFails = 0;
       _deadReconnects = 0;
       liveLatency = d;
@@ -941,6 +1282,7 @@ class AppState extends ChangeNotifier {
       _healthFails = 0;
       _netChangedAt = null;
       _deadReconnects++;
+      _endReason = EndReason.network;
       reconnectNote = tr('Сеть сменилась — переподключаюсь…');
       notifyListeners();
       await reconnect();
@@ -951,13 +1293,17 @@ class AppState extends ChangeNotifier {
       return;
     }
     _healthFails = 0;
+    serverBook.of(s.aliasKey).drops++;
+    _saveBookSoon();
     if (_deadReconnects == 0 || !settings.autoFailover || settings.autoMode) {
       _deadReconnects++;
+      _endReason = EndReason.server;
       reconnectNote = tr('Канал не отвечает — переподключаюсь…');
       notifyListeners();
       await reconnect();
     } else {
       _deadReconnects = 0;
+      _endReason = EndReason.server;
       await _failover(s);
     }
   }
@@ -997,13 +1343,29 @@ class AppState extends ChangeNotifier {
   void _onCoreState(ConnState s) {
     // VPN подняли плиткой или виджетом, пока Nexus был закрыт: держим его
     // так же, как после нажатия «Подключить».
-    if (s == ConnState.connected && state == ConnState.disconnected) {
-      _wantConnected = true;
+    if (s == ConnState.connected &&
+        (state == ConnState.disconnected || state == ConnState.disconnecting) &&
+        !_wantConnected) {
+      if (!_guard.adoptExternal()) {
+        // Запоздавший ответ на отменённое подключение: человек уже нажал
+        // «Отключить» — останавливаем ядро, а не показываем «Подключено».
+        core.note(tr('Подключение отменено — останавливаю ядро'));
+        unawaited(_guard.serial(() => core.disconnect()).catchError((_) {}));
+        return;
+      }
+    }
+    if (s == ConnState.connected && _reselect) {
+      _reselect = false;
+      Future.microtask(_restartCore);
     }
     if (s != ConnState.connecting) _connectGuard?.cancel();
     if (s == ConnState.connected) unawaited(refreshBattery());
     if (s == ConnState.connected && state != ConnState.connected) {
       unawaited(_refreshOnConnect());
+    }
+    if (s == ConnState.disconnected && sessions.running) {
+      _endSession(_endReason ?? EndReason.dropped);
+      _endReason = null;
     }
     if (s == ConnState.disconnected && connectedAt != null) {
       final d = DateTime.now().difference(connectedAt!);
@@ -1017,6 +1379,13 @@ class AppState extends ChangeNotifier {
       }
     }
     if (s == ConnState.connected && state != ConnState.connected) {
+      final cur = selected;
+      if (cur != null && !settings.autoMode) {
+        serverBook.of(cur.aliasKey).connOk++;
+        _saveBookSoon();
+      }
+      if (!sessions.running) sessions.begin(_sessionName);
+      _endReason = null;
       _retry = 0;
       reconnectNote = null;
       _startHealth();
@@ -1065,6 +1434,7 @@ class AppState extends ChangeNotifier {
         lockLocalProxy: !isDesktop && settings.androidVpnMode,
         customProxy: settings.customProxy,
         customDirect: settings.customDirect,
+        userRules: settings.rules,
         blockAds: settings.blockAds,
         antiBlock: settings.antiBlock,
         antiBlockFast: settings.antiBlockFast,
@@ -1086,10 +1456,9 @@ class AppState extends ChangeNotifier {
         .where((x) => x.ping == null || x.ping! > 0)
         .where((x) => !settings.autoExclude.contains(x.aliasKey))
         .toList()
-      ..sort((a, b) {
-        int k(ServerProfile x) => x.ping ?? 1 << 20;
-        return k(a).compareTo(k(b));
-      });
+      // Сначала — с лучшей оценкой (задержка, потери, стабильность), а не
+      // только самые быстрые по последнему замеру.
+      ..sort((a, b) => scoreOf(b).total.compareTo(scoreOf(a).total));
     final pool = list.take(isDesktop ? 10 : 6).toList();
     return pool.isEmpty ? [s] : pool;
   }
@@ -1144,6 +1513,7 @@ class AppState extends ChangeNotifier {
         lockLocalProxy: !isDesktop && settings.androidVpnMode,
         customProxy: settings.customProxy,
         customDirect: settings.customDirect,
+        userRules: settings.rules,
         blockAds: settings.blockAds,
         antiBlock: settings.antiBlock,
         antiBlockFast: settings.antiBlockFast,
@@ -1181,7 +1551,8 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> _connect({required bool keepFailover, required bool auto}) async {
-    _wantConnected = true;
+    final gen = _guard.beginConnect();
+    _reselect = false;
     if (!auto) {
       _retry = 0;
       _retryTimer?.cancel();
@@ -1218,12 +1589,25 @@ class AppState extends ChangeNotifier {
       if (state == ConnState.connecting) _onCoreState(ConnState.disconnected);
     });
     try {
-      await core.connect(
-        remark: settings.autoMode ? tr('Nexus · Авто') : s.cleanName,
-        config: settings.autoMode ? _autoConfig(s) : _configFor(s),
-        settings: settings,
-      );
+      final remark = settings.autoMode ? tr('Nexus · Авто') : s.cleanName;
+      final config = settings.autoMode ? _autoConfig(s) : _configFor(s);
+      await _guard.serial(() async {
+        // Пока ждали очереди, человек нажал «Отключить» или начал новую
+        // попытку — эту не запускаем вовсе.
+        if (!_guard.isCurrent(gen)) return;
+        await core.connect(remark: remark, config: config, settings: settings);
+      });
+      if (!_guard.isCurrent(gen) && !_wantConnected) {
+        // Отменили, пока ядро поднималось: останавливаем его.
+        await _guard.serial(() => core.disconnect()).catchError((_) {});
+      }
     } catch (e) {
+      // Ошибка устаревшей попытки — уже не важна.
+      if (!_guard.isCurrent(gen)) return;
+      if (!settings.autoMode) {
+        serverBook.of(s.aliasKey).connFail++;
+        _saveBookSoon();
+      }
       state = ConnState.disconnected;
       if (auto) {
         _scheduleReconnect();
@@ -1235,7 +1619,9 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> disconnect() async {
-    _wantConnected = false;
+    _guard.userDisconnect();
+    _endReason ??= EndReason.user;
+    _reselect = false;
     _connectGuard?.cancel();
     _retryTimer?.cancel();
     _stopHealth();
@@ -1244,6 +1630,9 @@ class AppState extends ChangeNotifier {
     state = ConnState.disconnecting;
     notifyListeners();
     try {
+      // Не в очередь: если подключение зависло (окно разрешения, сеть),
+      // «Отключить» должно сработать сразу. Подключение, закончившееся
+      // позже, увидит, что устарело, и остановит ядро само.
       await core.disconnect();
     } catch (e) {
       lastError = _msg(e);
@@ -1263,7 +1652,12 @@ class AppState extends ChangeNotifier {
     selectedId = s.id;
     _save();
     notifyListeners();
-    if (state == ConnState.connected) await _restartCore();
+    if (state == ConnState.connected) {
+      await _restartCore();
+    } else if (state == ConnState.connecting) {
+      // Подключение к прошлому серверу уже идёт — после него переключимся.
+      _reselect = true;
+    }
     return wasAuto;
   }
 
@@ -1424,6 +1818,7 @@ class AppState extends ChangeNotifier {
         }
         for (final s in chunk) {
           s.ping = r[s.id] ?? -1;
+          _noteLatency(s, s.ping);
           pinging.remove(s.id);
         }
         pingProgress = (total - queue.length - rest.length, total);
@@ -1440,6 +1835,7 @@ class AppState extends ChangeNotifier {
         } catch (_) {
           s.ping = -1;
         }
+        _noteLatency(s, s.ping);
         pinging.remove(s.id);
         pingProgress = (total - queue.length, total);
         _notifySoon();
@@ -1484,6 +1880,7 @@ class AppState extends ChangeNotifier {
     } catch (_) {
       s.ping = -1;
     }
+    _noteLatency(s, s.ping);
     pinging.remove(s.id);
     notifyListeners();
   }
@@ -1491,11 +1888,15 @@ class AppState extends ChangeNotifier {
 
 
   /// Выбирает сервер с минимальной задержкой.
+  /// «Лучший сервер»: свежий замер всех, затем оценка по истории и
+  /// профилю выбора (не только по задержке). Почему выбран — [lastPick].
   Future<void> selectFastest() async {
     await pingAll();
-    final ok = servers.where((s) => (s.ping ?? -1) > 0).toList()
-      ..sort((a, b) => a.ping!.compareTo(b.ping!));
-    if (ok.isNotEmpty) await select(ok.first);
+    final best = pickBest(servers, serverBook, pickProfile,
+        favorites: settings.favorites.toSet());
+    lastPick = best;
+    if (best != null) await select(best.$1);
+    notifyListeners();
   }
 
   // ─────────────────────────── добавление ───────────────────────────
@@ -1684,7 +2085,7 @@ class AppState extends ChangeNotifier {
           ' · Авто ${st.autoMode ? 'вкл' : 'выкл'}'
           ' · маскировка ${st.antiBlock ? (st.antiBlockFast ? 'быстрая' : 'надёжная') : 'выкл'}'
           ' · реклама ${st.blockAds ? 'блок' : 'нет'}'
-          ' · своих правил ${st.customProxy.length + st.customDirect.length}'
+          ' · своих правил ${st.rules.length}'
           ' · SOCKS-пароль ${st.socksAuth ? 'вкл' : 'выкл'}'
           ' · исключено из «Авто» ${st.autoExclude.length}'
           ' · бета ${st.betaUpdates ? 'вкл' : 'выкл'}'
@@ -2143,6 +2544,8 @@ class AppState extends ChangeNotifier {
     _statsSub?.cancel();
     traffic.save();
     _subTimer?.cancel();
+    _syncTimer?.cancel();
+    _syncPull?.cancel();
     _updTimer?.cancel();
     _retryTimer?.cancel();
     _connectGuard?.cancel();

@@ -79,6 +79,35 @@ abstract class VpnCore {
   /// (IP выхода, тест скорости, подписки). null — VPN не подключён.
   String? get activeProxy => null;
 
+  /// Защита неполная, и человек должен об этом знать (например, туннель
+  /// поднялся только для IPv4). null — всё в порядке.
+  String? get protectionWarning => null;
+
+  /// Как устроена защита в текущем режиме — короткая подсказка на главной
+  /// (например, «Режим прокси: …»). null — подсказка не нужна.
+  String? get protectionInfo => null;
+
+  /// Компьютер: стоит ли сейчас блокировка kill switch (null — платформа
+  /// своей блокировки не ставит: Android, iOS).
+  bool? get killSwitchEngaged => null;
+
+  /// Папка с базами geoip.dat / geosite.dat (для инспектора маршрутов);
+  /// null — недоступна.
+  String? get geoDir {
+    if (Platform.isIOS) return File(Platform.resolvedExecutable).parent.path;
+    if (Platform.isAndroid) {
+      // Плагин копирует базы сюда при первом запуске (Utilities.copyAssets).
+      for (final d in const [
+        '/storage/emulated/0/Android/data/app.nexusvpn.nexus/files/assets',
+        '/data/user/0/app.nexusvpn.nexus/app_assets',
+        '/data/data/app.nexusvpn.nexus/app_assets',
+      ]) {
+        if (File('$d/geoip.dat').existsSync()) return d;
+      }
+    }
+    return null;
+  }
+
   /// HTTP-прокси закрыт паролем (Windows, режим TUN) — показывать его
   /// адрес пользователю незачем.
   bool get httpLocked => false;

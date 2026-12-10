@@ -1,5 +1,8 @@
 import 'dart:convert';
 
+import 'services/conn_profiles.dart';
+import 'services/route_rules.dart';
+
 /// Один сервер (одна ссылка vless:// / vmess:// / trojan:// / ss:// ...).
 class ServerProfile {
   ServerProfile({
@@ -425,6 +428,7 @@ class AppSettings {
     this.iosKillSwitch = false,
     this.bootConnect = false,
     this.seasonOff = false,
+    this.pickProfile = 'balanced',
     this.windowsTun = false,
     this.clearClipboard = true,
     this.autoFailover = true,
@@ -454,7 +458,13 @@ class AppSettings {
     List<String>? customProxy,
     List<String>? customDirect,
     List<String>? bypassApps,
+    List<RouteRule>? rules,
+    List<ConnProfile>? profiles,
+    this.activeProfile,
   })  : bypassApps = bypassApps ?? [],
+        profiles = profiles ?? [],
+        // Нет новых правил — переносим старые «Свои правила».
+        rules = rules ?? migrateRules(customDirect ?? const [], customProxy ?? const []),
         favorites = favorites ?? [],
         aliases = aliases ?? {},
         customProxy = customProxy ?? [],
@@ -500,6 +510,9 @@ class AppSettings {
 
   /// Пользователь выключил сезонное оформление «Неоновый закат».
   bool seasonOff;
+
+  /// Как выбирать лучший сервер (server_score.dart, PickProfile).
+  String pickProfile;
 
   /// Windows: режим TUN — через Nexus идут все программы (нужны права администратора).
   bool windowsTun;
@@ -580,6 +593,31 @@ class AppSettings {
   List<String> customProxy;
   List<String> customDirect;
 
+  /// Свои правила маршрутизации по порядку (сверху важнее). customProxy и
+  /// customDirect остаются копией сайтов/IP для старых версий Nexus.
+  List<RouteRule> rules;
+
+  /// Профили подключения (conn_profiles.dart) и выбранный.
+  List<ConnProfile> profiles;
+  String? activeProfile;
+
+  /// Записать правила и обновить старые списки.
+  void setRules(List<RouteRule> list) {
+    rules = list;
+    customProxy = [
+      for (final r in list)
+        if (r.enabled && r.action == RuleAction.proxy &&
+            (r.kind == RuleKind.domain || r.kind == RuleKind.ip))
+          r.value
+    ];
+    customDirect = [
+      for (final r in list)
+        if (r.enabled && r.action == RuleAction.direct &&
+            (r.kind == RuleKind.domain || r.kind == RuleKind.ip))
+          r.value
+    ];
+  }
+
   /// После отката: автообновление не предлагает сборки до этой включительно.
   int skippedBuild;
 
@@ -606,6 +644,7 @@ class AppSettings {
         'iosKillSwitch': iosKillSwitch,
         'bootConnect': bootConnect,
         'seasonOff': seasonOff,
+        'pickProfile': pickProfile,
         'windowsTun': windowsTun,
         'clearClipboard': clearClipboard,
         'autoFailover': autoFailover,
@@ -634,6 +673,9 @@ class AppSettings {
         'aliases': aliases,
         'customProxy': customProxy,
         'customDirect': customDirect,
+        'rules': rules.map((r) => r.toJson()).toList(),
+        'profiles': profiles.map((p) => p.toJson()).toList(),
+        if (activeProfile != null) 'activeProfile': activeProfile,
         'bypassApps': bypassApps,
       });
 
@@ -659,6 +701,7 @@ class AppSettings {
         iosKillSwitch: j['iosKillSwitch'] as bool? ?? false,
         bootConnect: j['bootConnect'] as bool? ?? false,
         seasonOff: j['seasonOff'] as bool? ?? false,
+        pickProfile: j['pickProfile'] as String? ?? 'balanced',
         windowsTun: j['windowsTun'] as bool? ?? false,
         clearClipboard: j['clearClipboard'] as bool? ?? true,
         autoFailover: j['autoFailover'] as bool? ?? true,
@@ -695,6 +738,14 @@ class AppSettings {
         customDirect:
             (j['customDirect'] as List?)?.whereType<String>().toList(),
         bypassApps: (j['bypassApps'] as List?)?.whereType<String>().toList(),
+        rules: j['rules'] is List
+            ? (j['rules'] as List).map(RouteRule.fromJson).whereType<RouteRule>().toList()
+            : null,
+        profiles: (j['profiles'] as List?)
+            ?.map(ConnProfile.fromJson)
+            .whereType<ConnProfile>()
+            .toList(),
+        activeProfile: j['activeProfile'] as String?,
       );
     } catch (_) {
       return AppSettings();

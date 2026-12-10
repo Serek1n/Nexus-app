@@ -13,6 +13,8 @@ import '../app_scope.dart';
 import '../connect_button.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import '../server_score_sheet.dart';
+import '../profiles_sheet.dart';
 import '../world_map.dart';
 import 'traffic_screen.dart';
 import '../../l10n.dart';
@@ -130,6 +132,49 @@ class HomeScreen extends StatelessWidget {
             app.core.modeWarning != null) ...[
           _Notice(
               text: app.core.modeWarning!, icon: Icons.lan_outlined),
+          const SizedBox(height: 10),
+        ],
+        if (app.state == ConnState.connected &&
+            app.core.protectionWarning != null) ...[
+          _Notice(
+              text: app.core.protectionWarning!,
+              icon: Icons.gpp_maybe_rounded),
+          const SizedBox(height: 10),
+        ],
+        // Режим прокси на компьютере: честно — что защищено, а что нет.
+        if (app.state == ConnState.connected &&
+            app.core.modeWarning == null &&
+            app.core.protectionInfo != null) ...[
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.info_outline_rounded, size: 15, color: NX.text3),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(app.core.protectionInfo!,
+                      style: TextStyle(color: NX.text3, fontSize: NXFont.caption)),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+        ],
+        // Профиль подключения — переключение в одно касание.
+        if (app.settings.profiles.isNotEmpty) ...[
+          Center(
+            child: ActionChip(
+              avatar: Icon(Icons.tune_rounded, size: 16, color: NX.violet),
+              label: Text(app.activeProfile == null
+                  ? tr('Профиль: не выбран')
+                  : tr('Профиль: {0}{1}', [
+                      app.activeProfile!.name,
+                      app.profileModified ? ' *' : '',
+                    ])),
+              onPressed: () => showProfilesSheet(context),
+            ),
+          ),
           const SizedBox(height: 10),
         ],
         if (app.state == ConnState.connected && app.exitWarning != null) ...[
@@ -818,15 +863,28 @@ class _ServerRow extends StatelessWidget {
             ),
           ),
           IconButton(
-            tooltip: tr('Самый быстрый'),
+            tooltip: tr('Лучший сервер'),
             onPressed: app.pingingAll
                 ? null
                 : () async {
                     await app.selectFastest();
-                    if (context.mounted) {
-                      toast(context,
-                          tr('Выбран: {0}', [app.selected?.cleanName ?? '—']));
+                    if (!context.mounted) return;
+                    final pick = app.lastPick;
+                    if (pick == null) {
+                      toast(context, tr('Ни один сервер не ответил'), error: true);
+                      return;
                     }
+                    ScaffoldMessenger.of(context)
+                      ..hideCurrentSnackBar()
+                      ..showSnackBar(SnackBar(
+                        content: Text(tr('Выбран: {0} · оценка {1}',
+                            [pick.$1.cleanName, pick.$2.total])),
+                        action: SnackBarAction(
+                          label: tr('Почему?'),
+                          onPressed: () =>
+                              showServerScore(context, pick.$1, score: pick.$2),
+                        ),
+                      ));
                   },
             icon: app.pingingAll
                 ? const SizedBox(

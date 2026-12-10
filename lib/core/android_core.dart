@@ -216,7 +216,14 @@ class AndroidCore extends VpnCore {
     // приложение тогда бесконечно ждёт подключения.
     _last = ConnState.connecting;
     _startedAt = DateTime.now();
-    final full = await _withProbe(config);
+    var full = await _withProbe(config);
+    if (settings.androidVpnMode) {
+      // DNS приложений — через ядро и сервер (NET-10). Плагин раньше
+      // отправлял его напрямую; это отключено в tool/patch_plugin.py.
+      final cfg = jsonDecode(full) as Map<String, dynamic>;
+      addDnsHijack(cfg, 'tun');
+      full = jsonEncode(cfg);
+    }
     final blocked = settings.androidVpnMode ? bypass : const <String>[];
     // Плитка и виджет смогут подключить этот же сервер без открытия Nexus.
     unawaited(AndroidSystem.saveTileConfig(
