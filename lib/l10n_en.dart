@@ -1313,4 +1313,372 @@ const kEn = <String, String>{
       'The bot didn\'t issue a code — try later',
   '«{0}»: это устройство отключено от аккаунта {1}. Подписка осталась, но новую ссылку Nexus сам не получит — войдите заново':
       '“{0}”: this device was disconnected from the {1} account. The subscription stays, but Nexus won’t get a new link by itself — sign in again',
+  'Название профиля':
+      'Profile name',
+  'Профили подключения':
+      'Connection profiles',
+  'Профиль запоминает режим маршрутизации, свои правила, DNS, блокировку рекламы, маскировку и выбор сервера. Сервер не меняется.':
+      'A profile remembers the routing mode, your rules, DNS, ad blocking, obfuscation and server choice. The server does not change.',
+  'выбран · настройки изменены':
+      'selected · settings changed',
+  'Записать текущие настройки':
+      'Save current settings',
+  'Сохранить текущие настройки как профиль':
+      'Save current settings as a profile',
+  'Шаблоны':
+      'Templates',
+  'весь трафик':
+      'all traffic',
+  'только заблокированное':
+      'blocked only',
+  'умный режим':
+      'smart mode',
+  'без рекламы':
+      'no ads',
+  'маскировка':
+      'obfuscation',
+  'правил: {0}':
+      'rules: {0}',
+  'Профиль выбора: {0}':
+      'Pick profile: {0}',
+  'Справа — оценка составляющей и её вес в профиле. История хранится только на этом устройстве, 30 дней.':
+      'On the right: each component\'s score and its weight in the profile. History is kept only on this device for 30 days.',
+  'Стереть данные синхронизации?':
+      'Erase sync data?',
+  'Зашифрованная копия настроек будет удалена у бота. На этом и других устройствах всё останется как есть.':
+      'The encrypted copy of your settings will be deleted from the bot. Everything stays as is on this and other devices.',
+  'Стереть':
+      'Erase',
+  'Синхронизация между устройствами':
+      'Sync between devices',
+  'Подписки, избранное, свои правила, профили, названия серверов и оформление. Данные шифруются на устройстве паролем синхронизации — бот хранит только шифротекст и прочитать его не может. Ключи серверов, PIN-код и токены устройств не передаются.':
+      'Subscriptions, favorites, your rules, profiles, server names and appearance. Data is encrypted on the device with your sync password: the bot stores only ciphertext and cannot read it. Server keys, PIN and device tokens are not sent.',
+  'Сначала войдите через Discord или Telegram (кнопка на экране добавления подписки) — синхронизация идёт через бота.':
+      'First sign in with Discord or Telegram (button on the add subscription screen): sync goes through the bot.',
+  'Пароль синхронизации':
+      'Sync password',
+  'Одинаковый на всех устройствах. Забудете — данные у бота не восстановить, только стереть.':
+      'The same on all devices. If you forget it, the data on the bot cannot be recovered, only erased.',
+  'Включить синхронизацию':
+      'Turn on sync',
+  'Включена':
+      'On',
+  'Синхронизировать сейчас':
+      'Sync now',
+  'Выключить на этом устройстве':
+      'Turn off on this device',
+  'Выключить и стереть у бота':
+      'Turn off and erase from the bot',
+  'Есть утечка мимо VPN — включите kill switch (Настройки → «Про») и переподключитесь.':
+      'There is a leak outside the VPN: turn on the kill switch (Settings → "Pro") and reconnect.',
+  'Канал теряет пакеты — сайты будут подтормаживать. Попробуйте другой сервер или включите «Маскировку соединения».':
+      'The link is losing packets, so sites will lag. Try another server or turn on "Connection obfuscation".',
+  'Проверить утечки DNS и IPv6':
+      'Check DNS and IPv6 leaks',
+  'Результат проверки попадает в «Отчёт для поддержки». Проверка утечек обращается к сервису bash.ws.':
+      'The result goes into the "Support report". The leak check contacts the bash.ws service.',
+  'Новое правило':
+      'New rule',
+  'Правило':
+      'Rule',
+  'Что проверять':
+      'What to match',
+  'Значение':
+      'Value',
+  'Названия категорий — как в базах geosite/geoip: ru, cn, category-ads-all, google, telegram…':
+      'Category names as in the geosite/geoip databases: ru, cn, category-ads-all, google, telegram…',
+  'Не похоже на {0}':
+      'Doesn\'t look like {0}',
+  'Импорт правил':
+      'Import rules',
+  'Вставьте правила Nexus (JSON), правила Clash («DOMAIN-SUFFIX,site.com,DIRECT»), маршрутизацию v2rayN или просто список сайтов и IP.':
+      'Paste Nexus rules (JSON), Clash rules ("DOMAIN-SUFFIX,site.com,DIRECT"), v2rayN routing or just a list of sites and IPs.',
+  'Для простого списка:':
+      'For a plain list:',
+  'Правил не найдено':
+      'No rules found',
+  'Добавлено правил: {0}':
+      'Rules added: {0}',
+  'Импорт':
+      'Import',
+  'Экспорт':
+      'Export',
+  'Правила скопированы':
+      'Rules copied',
+  'Правила проверяются сверху вниз: срабатывает первое подходящее. Перетащите, чтобы изменить порядок. Свои правила важнее режима маршрутизации.':
+      'Rules are checked top to bottom: the first match wins. Drag to reorder. Your rules take priority over the routing mode.',
+  'Правил пока нет — добавьте первое кнопкой «Правило»':
+      'No rules yet. Add the first one with the "Rule" button',
+  'Куда пойдёт адрес?':
+      'Where will an address go?',
+  'youtube.com или 8.8.8.8':
+      'youtube.com or 8.8.8.8',
+  'Сервер: {0}':
+      'Server: {0}',
+  'Сейчас лучший в «Авто»: {0}':
+      'Current best in "Auto": {0}',
+  'Адреса: {0}':
+      'Addresses: {0}',
+  'DNS: имя сайта ищет ядро через зашифрованный DNS (DoH), а соединение идёт напрямую':
+      'DNS: the core resolves the site name over encrypted DNS (DoH), and the connection goes direct',
+  'DNS: зашифрованный (DoH) через VPN':
+      'DNS: encrypted (DoH) through the VPN',
+  'Профиль: не выбран':
+      'Profile: none',
+  'Профиль: {0}{1}':
+      'Profile: {0}{1}',
+  'Лучший сервер':
+      'Best server',
+  'Ни один сервер не ответил':
+      'No server responded',
+  'Выбран: {0} · оценка {1}':
+      'Selected: {0} · score {1}',
+  'Почему?':
+      'Why?',
+  'Оценка':
+      'Score',
+  '{0} из 100 · почему':
+      '{0} of 100 · why',
+  'Оценка сервера':
+      'Server score',
+  'нет данных':
+      'no data',
+  'к прошлому':
+      'vs previous',
+  'Сравнение':
+      'Comparison',
+  'Эта неделя':
+      'This week',
+  'Этот месяц (по {0}-е)':
+      'This month (to day {0})',
+  'История подключений':
+      'Connection history',
+  'Пока пусто — сессии появятся после первого подключения':
+      'Empty for now: sessions will appear after the first connection',
+  'Серверы за 30 дней':
+      'Servers in 30 days',
+  'Почему заканчивались сессии':
+      'Why sessions ended',
+  '{0} мс в среднем':
+      '{0} ms on average',
+  'Игры, видео, работа, приватность — набор настроек в одно касание':
+      'Gaming, video, work, privacy: a set of settings in one tap',
+  'Сейчас: {0}{1}':
+      'Now: {0}{1}',
+  ' (изменён)':
+      ' (modified)',
+  'Сайты, IP, страны и программы — через VPN, напрямую или блок. Проверка «куда пойдёт адрес»':
+      'Sites, IPs, countries and apps: through VPN, direct or blocked. "Where will an address go" check',
+  'Правил: {0} · проверка «куда пойдёт адрес»':
+      'Rules: {0} · "where will an address go" check',
+  'Выбор лучшего сервера':
+      'Best server choice',
+  'Подписки, правила и профили на всех устройствах. Шифруется на устройстве':
+      'Subscriptions, rules and profiles on all devices. Encrypted on the device',
+  'Сайт и поддомены':
+      'Site and subdomains',
+  'Точный адрес сайта':
+      'Exact site address',
+  'Слово в адресе':
+      'Word in address',
+  'IP или подсеть':
+      'IP or subnet',
+  'Страна (по IP)':
+      'Country (by IP)',
+  'Категория сайтов':
+      'Site category',
+  'Программа':
+      'App',
+  'через VPN':
+      'through VPN',
+  'напрямую':
+      'direct',
+  'блокировать':
+      'block',
+  'Лишнее: правило {0} уже делает то же самое':
+      'Redundant: rule {0} already does the same',
+  'Не сработает: его перекрывает правило {0} ({1})':
+      'Won\'t fire: it is overridden by rule {0} ({1})',
+  'Отключили вы':
+      'You disconnected',
+  'Сервер перестал отвечать':
+      'The server stopped responding',
+  'Пропала или сменилась сеть':
+      'The network was lost or changed',
+  'Соединение оборвалось (ядро или система)':
+      'The connection dropped (core or system)',
+  'Смена сервера':
+      'Server switch',
+  'VPN забрало другое приложение':
+      'Another app took over the VPN',
+  'Бот не поддерживает синхронизацию — обновите бота':
+      'The bot does not support sync: update the bot',
+  'Синхронизация недоступна (код {0})':
+      'Sync is unavailable (code {0})',
+  'Слишком много данных для синхронизации':
+      'Too much data to sync',
+  'Локальная сеть и служебные адреса — всегда напрямую':
+      'Local network and service addresses: always direct',
+  'Блокировка рекламы':
+      'Ad blocking',
+  'Сервисы, замедленные или заблокированные в России (YouTube, Instagram, Discord…) — всегда через VPN':
+      'Services throttled or blocked in Russia (YouTube, Instagram, Discord…): always through VPN',
+  'Российские сайты (.ru, .рф, VK, Яндекс, Госуслуги) — напрямую':
+      'Russian sites (.ru, .рф, VK, Yandex, Gosuslugi): direct',
+  'Российские IP-адреса — напрямую':
+      'Russian IP addresses: direct',
+  'Список заблокированных в России сайтов — через VPN':
+      'List of sites blocked in Russia: through VPN',
+  'Telegram и DNS — через VPN':
+      'Telegram and DNS: through VPN',
+  'Всё остальное в режиме «Только заблокированное» — напрямую':
+      'Everything else in "Blocked only" mode: direct',
+  'Программы «напрямую»':
+      '"Direct" apps',
+  'Программы «через VPN»':
+      '"Through VPN" apps',
+  'DNS-запросы — во встроенный DNS ядра':
+      'DNS queries: to the core\'s built-in DNS',
+  'Всё остальное — через «Авто»':
+      'Everything else: through "Auto"',
+  'Ваше правило':
+      'Your rule',
+  'Правило без названия':
+      'Unnamed rule',
+  'Адрес домена не найден — правила по IP не проверялись':
+      'Domain address not found: IP rules were not checked',
+  'Режим прокси: правила по IP срабатывают, только если ни одно правило по сайту не подошло':
+      'Proxy mode: IP rules apply only if no site rule matched',
+  'Правила для программ здесь не учитываются — они зависят от того, какая программа подключается':
+      'App rules are not considered here: they depend on which app connects',
+  'Ни одно правило не подошло — по умолчанию {0}':
+      'No rule matched: by default {0}',
+  'через «Авто» (лучший сервер пула)':
+      'through "Auto" (best server of the pool)',
+  'напрямую, мимо VPN':
+      'direct, bypassing the VPN',
+  'заблокировано':
+      'blocked',
+  'во встроенный DNS':
+      'to the built-in DNS',
+  'Качество канала':
+      'Link quality',
+  'ни один запрос не прошёл':
+      'no request succeeded',
+  'потери {0}% · медиана {1} мс · джиттер {2} мс':
+      'loss {0}% · median {1} ms · jitter {2} ms',
+  'правила брандмауэра установлены: трафик мимо туннеля запрещён':
+      'firewall rules installed: traffic outside the tunnel is blocked',
+  'выключен — при обрыве VPN трафик пойдёт напрямую':
+      'off: if the VPN drops, traffic will go direct',
+  'Утечка DNS':
+      'DNS leak',
+  'Nexus на Android сам работает мимо VPN, поэтому DNS других приложений изнутри не проверить. Откройте dnsleaktest.com в браузере при включённом VPN':
+      'On Android Nexus itself works outside the VPN, so other apps\' DNS cannot be checked from inside. Open dnsleaktest.com in a browser with the VPN on',
+  'Режим прокси: программы без поддержки прокси спрашивают DNS у провайдера — так устроен этот режим. Полная защита — в режиме TUN':
+      'Proxy mode: apps without proxy support ask your provider for DNS; that is how this mode works. Full protection is in TUN mode',
+  'сервис проверки (bash.ws) недоступен':
+      'the check service (bash.ws) is unavailable',
+  'DNS-запросы видит провайдер: {0}':
+      'Your provider sees DNS queries: {0}',
+  'DNS через VPN: {0}':
+      'DNS through VPN: {0}',
+  'Утечка IPv6':
+      'IPv6 leak',
+  'IPv6 мимо VPN не выходит':
+      'IPv6 does not go outside the VPN',
+  'сайты доступны по IPv6 мимо VPN ({0}) — включите kill switch':
+      'sites are reachable over IPv6 outside the VPN ({0}): turn on the kill switch',
+  'Порт ядра занят другой программой. Закройте другой VPN или прокси-клиент и подключитесь снова':
+      'The core port is taken by another program. Close the other VPN or proxy client and connect again',
+  'Повреждены базы маршрутизации (geoip/geosite). Переустановите Nexus или обновите ядро в настройках':
+      'Routing databases (geoip/geosite) are damaged. Reinstall Nexus or update the core in settings',
+  'Ядро не приняло настройки сервера: ссылка неполная или формат не поддерживается этой версией ядра. Обновите подписку':
+      'The core did not accept the server settings: the link is incomplete or the format is not supported by this core version. Update the subscription',
+  'Сервер отверг ключ Reality: ключ в подписке устарел. Обновите подписку':
+      'The server rejected the Reality key: the key in the subscription is outdated. Update the subscription',
+  'Сертификат сервера не прошёл проверку: неверное имя сайта (SNI) или сертификат истёк. Обновите подписку или напишите владельцу сервера':
+      'The server certificate failed verification: wrong site name (SNI) or the certificate expired. Update the subscription or contact the server owner',
+  'Сервер отказал в соединении: он выключен или порт закрыт. Выберите другой сервер':
+      'The server refused the connection: it is off or the port is closed. Choose another server',
+  'Сервер не отвечает вовремя: он перегружен или соединение блокируется. Включите «Маскировку соединения» или выберите другой сервер':
+      'The server does not respond in time: it is overloaded or the connection is blocked. Turn on "Connection obfuscation" or choose another server',
+  'Не удалось найти адрес сервера (DNS). Проверьте интернет или выберите сервер с IP-адресом':
+      'Could not find the server address (DNS). Check the internet or choose a server with an IP address',
+  'Нет пути к серверу: пропал интернет или сеть не пускает к этому адресу':
+      'No route to the server: the internet is down or the network blocks this address',
+  'Соединение оборвал сервер или кто-то по пути. Если повторяется — включите «Маскировку соединения» или смените сервер':
+      'The connection was cut by the server or something along the way. If it repeats, turn on "Connection obfuscation" or change the server',
+  'Сервер не узнал ваш ключ: подписка истекла или ключ удалён. Обновите подписку или продлите её':
+      'The server did not recognize your key: the subscription expired or the key was removed. Update or renew the subscription',
+  'Не хватает прав: для режима TUN Nexus нужно запустить от администратора':
+      'Insufficient permissions: TUN mode requires running Nexus as administrator',
+  'Не удалось создать виртуальную сетевую карту (TUN). Перезапустите Nexus от администратора или выключите TUN':
+      'Could not create the virtual network adapter (TUN). Restart Nexus as administrator or turn off TUN',
+  'Игры':
+      'Gaming',
+  'Видео':
+      'Video',
+  'Работа':
+      'Work',
+  'Приватность':
+      'Privacy',
+  'Сбалансированный':
+      'Balanced',
+  'Видео и загрузки':
+      'Video and downloads',
+  'Стабильность':
+      'Stability',
+  'Только избранные':
+      'Favorites only',
+  'Задержка, потери и стабильность поровну':
+      'Latency, loss and stability equally',
+  'Минимальная задержка и ровный пинг':
+      'Minimal latency and steady ping',
+  'Скорость и стабильность важнее задержки':
+      'Speed and stability matter more than latency',
+  'Меньше обрывов и потерь, даже ценой скорости':
+      'Fewer drops and losses, even at the cost of speed',
+  'Выбор только среди серверов из «Избранного»':
+      'Choose only among servers in "Favorites"',
+  'задержка — медиана {0} мс по {1} замерам':
+      'latency: median {0} ms over {1} measurements',
+  'задержка не измерялась':
+      'latency not measured',
+  'ответил на {0} из {1} проверок':
+      'responded to {0} of {1} checks',
+  'разброс задержки ≈{0} мс':
+      'latency spread ≈{0} ms',
+  'подключений: {0} удачных, {1} неудачных, обрывов {2}':
+      'connections: {0} successful, {1} failed, {2} drops',
+  'подключений ещё не было — стабильность средняя':
+      'no connections yet: average stability',
+  'скорость {0} Мбит/с (последняя проверка)':
+      'speed {0} Mbit/s (last test)',
+  'скорость не проверялась — средняя оценка':
+      'speed not tested: average score',
+  'Потери':
+      'Loss',
+  'Ровность':
+      'Steadiness',
+  'не ответил на последнюю проверку':
+      'did not respond to the last check',
+  'Сначала войдите через Discord или Telegram — синхронизация идёт через бота':
+      'First sign in with Discord or Telegram: sync goes through the bot',
+  'Пароль не подходит к данным, уже сохранённым другим устройством':
+      'The password does not match data already saved by another device',
+  'Пароль синхронизации не подходит к данным у бота — введите его заново':
+      'The sync password does not match the data on the bot: enter it again',
+  'Синхронизировано {0}':
+      'Synced {0}',
+  'Устройство отключено в боте — синхронизация остановлена':
+      'Device unlinked in the bot: sync stopped',
+  'Профиль':
+      'Profile',
+  'Подключение отменено — останавливаю ядро':
+      'Connection cancelled: stopping the core',
+  'Защищён только IPv4: IPv6 и DNS системы идут мимо VPN. Включите kill switch в настройках — он закроет этот путь':
+      'Only IPv4 is protected: IPv6 and system DNS go outside the VPN. Turn on the kill switch in settings to close this path',
+  'Режим прокси: защищены браузеры и программы, которые используют системный прокси. Игры и часть приложений идут мимо VPN — для них включите TUN':
+      'Proxy mode: browsers and apps that use the system proxy are protected. Games and some apps bypass the VPN; turn on TUN for them',
 };
