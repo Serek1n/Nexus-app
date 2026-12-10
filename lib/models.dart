@@ -425,6 +425,7 @@ class AppSettings {
     this.iosKillSwitch = false,
     this.bootConnect = false,
     this.seasonOff = false,
+    this.pickProfile = 'balanced',
     this.windowsTun = false,
     this.clearClipboard = true,
     this.autoFailover = true,
@@ -500,6 +501,9 @@ class AppSettings {
 
   /// Пользователь выключил сезонное оформление «Неоновый закат».
   bool seasonOff;
+
+  /// Как выбирать лучший сервер (server_score.dart, PickProfile).
+  String pickProfile;
 
   /// Windows: режим TUN — через Nexus идут все программы (нужны права администратора).
   bool windowsTun;
@@ -606,6 +610,7 @@ class AppSettings {
         'iosKillSwitch': iosKillSwitch,
         'bootConnect': bootConnect,
         'seasonOff': seasonOff,
+        'pickProfile': pickProfile,
         'windowsTun': windowsTun,
         'clearClipboard': clearClipboard,
         'autoFailover': autoFailover,
@@ -659,6 +664,7 @@ class AppSettings {
         iosKillSwitch: j['iosKillSwitch'] as bool? ?? false,
         bootConnect: j['bootConnect'] as bool? ?? false,
         seasonOff: j['seasonOff'] as bool? ?? false,
+        pickProfile: j['pickProfile'] as String? ?? 'balanced',
         windowsTun: j['windowsTun'] as bool? ?? false,
         clearClipboard: j['clearClipboard'] as bool? ?? true,
         autoFailover: j['autoFailover'] as bool? ?? true,

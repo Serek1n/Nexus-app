@@ -6,6 +6,7 @@ import '../share_sheet.dart';
 import '../app_scope.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import '../server_score_sheet.dart';
 import '../../l10n.dart';
 import '../../platform/secure_clipboard.dart';
 
@@ -398,6 +399,11 @@ class _ServerDetails extends StatelessWidget {
                               : '—'),
                     if (app.subscriptionOf(s) case final sub?)
                       row(tr('Подписка'), sub.title),
+                    InkWell(
+                      onTap: () => showServerScore(context, s),
+                      child: row(tr('Оценка'),
+                          tr('{0} из 100 · почему', [app.scoreOf(s).total])),
+                    ),
                     const SizedBox(height: 14),
                     NeonButton(
                       label: app.state == ConnState.connected
@@ -788,6 +794,15 @@ class _ServerTile extends StatelessWidget {
                 onTap: () {
                   Navigator.pop(ctx);
                   app.toggleAutoExclude(server);
+                },
+              ),
+              ListTile(
+                leading: Icon(Icons.insights_rounded, color: NX.text2),
+                title: Text(tr('Оценка сервера')),
+                subtitle: Text(tr('{0} из 100 · почему', [app.scoreOf(server).total])),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  showServerScore(context, server);
                 },
               ),
               ListTile(

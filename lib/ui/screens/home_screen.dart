@@ -13,6 +13,7 @@ import '../app_scope.dart';
 import '../connect_button.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import '../server_score_sheet.dart';
 import '../world_map.dart';
 import 'traffic_screen.dart';
 import '../../l10n.dart';
@@ -845,15 +846,28 @@ class _ServerRow extends StatelessWidget {
             ),
           ),
           IconButton(
-            tooltip: tr('Самый быстрый'),
+            tooltip: tr('Лучший сервер'),
             onPressed: app.pingingAll
                 ? null
                 : () async {
                     await app.selectFastest();
-                    if (context.mounted) {
-                      toast(context,
-                          tr('Выбран: {0}', [app.selected?.cleanName ?? '—']));
+                    if (!context.mounted) return;
+                    final pick = app.lastPick;
+                    if (pick == null) {
+                      toast(context, tr('Ни один сервер не ответил'), error: true);
+                      return;
                     }
+                    ScaffoldMessenger.of(context)
+                      ..hideCurrentSnackBar()
+                      ..showSnackBar(SnackBar(
+                        content: Text(tr('Выбран: {0} · оценка {1}',
+                            [pick.$1.cleanName, pick.$2.total])),
+                        action: SnackBarAction(
+                          label: tr('Почему?'),
+                          onPressed: () =>
+                              showServerScore(context, pick.$1, score: pick.$2),
+                        ),
+                      ));
                   },
             icon: app.pingingAll
                 ? const SizedBox(

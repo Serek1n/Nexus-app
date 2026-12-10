@@ -24,6 +24,7 @@ import 'apps_screen.dart';
 import '../../l10n.dart';
 import '../../services/support_report.dart';
 import '../../services/xray_errors.dart';
+import '../../services/server_score.dart';
 import '../../platform/secure_clipboard.dart';
 import '../../platform/keyring_box.dart';
 
@@ -916,6 +917,42 @@ class SettingsScreen extends StatelessWidget {
                   tr('Если сервер не пропускает трафик, Nexus сам переключится на следующий'),
                   st.autoFailover,
                   (v) => app.updateSettings((s) => s.autoFailover = v),
+                ),
+                const Divider(height: 14),
+                // Как выбирать «лучший сервер» и порядок серверов в «Авто».
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(children: [
+                        Icon(Icons.insights_rounded, color: NX.violet, size: 21),
+                        const SizedBox(width: 14),
+                        Text(tr('Выбор лучшего сервера'),
+                            style: const TextStyle(
+                                fontWeight: FontWeight.w700, fontSize: NXFont.title)),
+                      ]),
+                      const SizedBox(height: 4),
+                      Padding(
+                        padding: const EdgeInsets.only(left: 35),
+                        child: Text(app.pickProfile.hint,
+                            style: TextStyle(color: NX.text2, fontSize: NXFont.sub)),
+                      ),
+                      const SizedBox(height: 8),
+                      Padding(
+                        padding: const EdgeInsets.only(left: 35),
+                        child: Wrap(spacing: 6, runSpacing: 6, children: [
+                          for (final p in PickProfile.values)
+                            ChoiceChip(
+                              label: Text(p.title),
+                              selected: app.pickProfile == p,
+                              onSelected: (_) =>
+                                  app.updateSettings((s) => s.pickProfile = p.name),
+                            ),
+                        ]),
+                      ),
+                    ],
+                  ),
                 ),
                 const Divider(height: 14),
                 switchRow(

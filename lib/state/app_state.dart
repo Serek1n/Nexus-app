@@ -12,6 +12,7 @@ import '../core/vpn_core.dart';
 import '../ui/theme.dart' show NX, Season;
 import '../services/account_link.dart';
 import 'connection_guard.dart';
+import '../services/server_score.dart';
 import '../services/pin.dart';
 import '../services/deep_links.dart';
 import '../services/app_updater.dart';
@@ -89,6 +90,31 @@ class AppState extends ChangeNotifier {
 
   /// Трафик через VPN по дням.
   final traffic = TrafficLog();
+
+  /// История серверов (задержка, потери, исходы подключений) — для оценки
+  /// и выбора лучшего (server_score.dart).
+  final serverBook = ServerStatsBook();
+  Timer? _bookSave;
+
+  void _saveBookSoon() {
+    if (_bookSave?.isActive ?? false) return;
+    _bookSave = Timer(const Duration(seconds: 20),
+        () => _prefs.setString('serverStats', serverBook.encode()));
+  }
+
+  void _noteLatency(ServerProfile s, int? ms) {
+    if (ms == null) return;
+    serverBook.of(s.aliasKey).addLatency(ms);
+    _saveBookSoon();
+  }
+
+  /// Последний выбор «лучшего сервера»: сервер и почему он.
+  (ServerProfile, ServerScore)? lastPick;
+
+  PickProfile get pickProfile => PickProfileInfo.parse(settings.pickProfile);
+
+  ServerScore scoreOf(ServerProfile s) =>
+      scoreServer(s, serverBook.byKey[s.aliasKey], pickProfile);
   Timer? _subTimer, _updTimer, _startPing;
 
   bool get isDesktop =>
@@ -148,6 +174,7 @@ class AppState extends ChangeNotifier {
       unawaited(AndroidSystem.hideInRecents(pinEnabled));
     }
     traffic.load(_prefs);
+    serverBook.decode(_prefs.getString('serverStats'));
     try {
       final rawSubs = jsonDecode(await _readSecret('subscriptions'));
       final subs = rawSubs is Map ? (rawSubs['items'] as List? ?? []) : rawSubs as List;
@@ -614,6 +641,10 @@ class AppState extends ChangeNotifier {
       } catch (_) {
         s.mbps = 0;
       }
+      if ((s.mbps ?? 0) > 0) {
+        serverBook.of(s.aliasKey).mbps = s.mbps;
+        _saveBookSoon();
+      }
       done++;
       speedAllProgress = (done, list.length);
       notifyListeners();
@@ -914,6 +945,7 @@ class AppState extends ChangeNotifier {
     }
     final d = await core.connectedDelay(s);
     if (state != ConnState.connected) return;
+    if (!settings.autoMode) _noteLatency(s, d);
     if (d <= 0) core.note(tr('Проверка канала: «{0}» не ответил', [s.cleanName]));
     if (d > 0) {
       _healthFails = 0;
@@ -958,6 +990,8 @@ class AppState extends ChangeNotifier {
       return;
     }
     _healthFails = 0;
+    serverBook.of(s.aliasKey).drops++;
+    _saveBookSoon();
     if (_deadReconnects == 0 || !settings.autoFailover || settings.autoMode) {
       _deadReconnects++;
       reconnectNote = tr('Канал не отвечает — переподключаюсь…');
@@ -1036,6 +1070,11 @@ class AppState extends ChangeNotifier {
       }
     }
     if (s == ConnState.connected && state != ConnState.connected) {
+      final cur = selected;
+      if (cur != null && !settings.autoMode) {
+        serverBook.of(cur.aliasKey).connOk++;
+        _saveBookSoon();
+      }
       _retry = 0;
       reconnectNote = null;
       _startHealth();
@@ -1105,10 +1144,9 @@ class AppState extends ChangeNotifier {
         .where((x) => x.ping == null || x.ping! > 0)
         .where((x) => !settings.autoExclude.contains(x.aliasKey))
         .toList()
-      ..sort((a, b) {
-        int k(ServerProfile x) => x.ping ?? 1 << 20;
-        return k(a).compareTo(k(b));
-      });
+      // Сначала — с лучшей оценкой (задержка, потери, стабильность), а не
+      // только самые быстрые по последнему замеру.
+      ..sort((a, b) => scoreOf(b).total.compareTo(scoreOf(a).total));
     final pool = list.take(isDesktop ? 10 : 6).toList();
     return pool.isEmpty ? [s] : pool;
   }
@@ -1253,6 +1291,10 @@ class AppState extends ChangeNotifier {
     } catch (e) {
       // Ошибка устаревшей попытки — уже не важна.
       if (!_guard.isCurrent(gen)) return;
+      if (!settings.autoMode) {
+        serverBook.of(s.aliasKey).connFail++;
+        _saveBookSoon();
+      }
       state = ConnState.disconnected;
       if (auto) {
         _scheduleReconnect();
@@ -1462,6 +1504,7 @@ class AppState extends ChangeNotifier {
         }
         for (final s in chunk) {
           s.ping = r[s.id] ?? -1;
+          _noteLatency(s, s.ping);
           pinging.remove(s.id);
         }
         pingProgress = (total - queue.length - rest.length, total);
@@ -1478,6 +1521,7 @@ class AppState extends ChangeNotifier {
         } catch (_) {
           s.ping = -1;
         }
+        _noteLatency(s, s.ping);
         pinging.remove(s.id);
         pingProgress = (total - queue.length, total);
         _notifySoon();
@@ -1522,6 +1566,7 @@ class AppState extends ChangeNotifier {
     } catch (_) {
       s.ping = -1;
     }
+    _noteLatency(s, s.ping);
     pinging.remove(s.id);
     notifyListeners();
   }
@@ -1529,11 +1574,15 @@ class AppState extends ChangeNotifier {
 
 
   /// Выбирает сервер с минимальной задержкой.
+  /// «Лучший сервер»: свежий замер всех, затем оценка по истории и
+  /// профилю выбора (не только по задержке). Почему выбран — [lastPick].
   Future<void> selectFastest() async {
     await pingAll();
-    final ok = servers.where((s) => (s.ping ?? -1) > 0).toList()
-      ..sort((a, b) => a.ping!.compareTo(b.ping!));
-    if (ok.isNotEmpty) await select(ok.first);
+    final best = pickBest(servers, serverBook, pickProfile,
+        favorites: settings.favorites.toSet());
+    lastPick = best;
+    if (best != null) await select(best.$1);
+    notifyListeners();
   }
 
   // ─────────────────────────── добавление ───────────────────────────
