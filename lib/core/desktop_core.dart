@@ -677,6 +677,9 @@ class DesktopCore extends VpnCore {
   }
 
   @override
+  String? get geoDir => _assetDir;
+
+  @override
   bool? get killSwitchEngaged => _tun && _proc != null ? os.killSwitchActive : null;
 
   @override

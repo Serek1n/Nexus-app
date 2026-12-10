@@ -91,6 +91,23 @@ abstract class VpnCore {
   /// своей блокировки не ставит: Android, iOS).
   bool? get killSwitchEngaged => null;
 
+  /// Папка с базами geoip.dat / geosite.dat (для инспектора маршрутов);
+  /// null — недоступна.
+  String? get geoDir {
+    if (Platform.isIOS) return File(Platform.resolvedExecutable).parent.path;
+    if (Platform.isAndroid) {
+      // Плагин копирует базы сюда при первом запуске (Utilities.copyAssets).
+      for (final d in const [
+        '/storage/emulated/0/Android/data/app.nexusvpn.nexus/files/assets',
+        '/data/user/0/app.nexusvpn.nexus/app_assets',
+        '/data/data/app.nexusvpn.nexus/app_assets',
+      ]) {
+        if (File('$d/geoip.dat').existsSync()) return d;
+      }
+    }
+    return null;
+  }
+
   /// HTTP-прокси закрыт паролем (Windows, режим TUN) — показывать его
   /// адрес пользователю незачем.
   bool get httpLocked => false;

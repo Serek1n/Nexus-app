@@ -13,6 +13,7 @@ import '../ui/theme.dart' show NX, Season;
 import '../services/account_link.dart';
 import 'connection_guard.dart';
 import '../services/server_score.dart';
+import '../services/route_inspector.dart';
 import '../services/pin.dart';
 import '../services/deep_links.dart';
 import '../services/app_updater.dart';
@@ -106,6 +107,26 @@ class AppState extends ChangeNotifier {
     if (ms == null) return;
     serverBook.of(s.aliasKey).addLatency(ms);
     _saveBookSoon();
+  }
+
+  /// Инспектор маршрутов: куда пойдёт [input] (домен или IP) с текущими
+  /// настройками и выбранным сервером.
+  Future<RouteVerdict> inspectRoute(String input) async {
+    final s = selected;
+    if (s == null) throw Exception(tr('Сначала добавьте подписку или сервер'));
+    final cfg = jsonDecode(settings.autoMode ? _autoConfig(s) : _configFor(s))
+        as Map<String, dynamic>;
+    final tunnel = isIos ||
+        (!isDesktop && settings.androidVpnMode) ||
+        (isDesktop && settings.windowsTun);
+    return RouteInspector(geoDir: core.geoDir, tunnel: tunnel).inspect(
+      cfg,
+      input,
+      resolve: (d) async => [
+        for (final a in await InternetAddress.lookup(d).timeout(const Duration(seconds: 5)))
+          a.address
+      ],
+    );
   }
 
   /// Последний выбор «лучшего сервера»: сервер и почему он.
@@ -1123,6 +1144,7 @@ class AppState extends ChangeNotifier {
         lockLocalProxy: !isDesktop && settings.androidVpnMode,
         customProxy: settings.customProxy,
         customDirect: settings.customDirect,
+        userRules: settings.rules,
         blockAds: settings.blockAds,
         antiBlock: settings.antiBlock,
         antiBlockFast: settings.antiBlockFast,
@@ -1201,6 +1223,7 @@ class AppState extends ChangeNotifier {
         lockLocalProxy: !isDesktop && settings.androidVpnMode,
         customProxy: settings.customProxy,
         customDirect: settings.customDirect,
+        userRules: settings.rules,
         blockAds: settings.blockAds,
         antiBlock: settings.antiBlock,
         antiBlockFast: settings.antiBlockFast,
@@ -1771,7 +1794,7 @@ class AppState extends ChangeNotifier {
           ' · Авто ${st.autoMode ? 'вкл' : 'выкл'}'
           ' · маскировка ${st.antiBlock ? (st.antiBlockFast ? 'быстрая' : 'надёжная') : 'выкл'}'
           ' · реклама ${st.blockAds ? 'блок' : 'нет'}'
-          ' · своих правил ${st.customProxy.length + st.customDirect.length}'
+          ' · своих правил ${st.rules.length}'
           ' · SOCKS-пароль ${st.socksAuth ? 'вкл' : 'выкл'}'
           ' · исключено из «Авто» ${st.autoExclude.length}'
           ' · бета ${st.betaUpdates ? 'вкл' : 'выкл'}'

@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'services/route_rules.dart';
+
 /// Один сервер (одна ссылка vless:// / vmess:// / trojan:// / ss:// ...).
 class ServerProfile {
   ServerProfile({
@@ -455,7 +457,10 @@ class AppSettings {
     List<String>? customProxy,
     List<String>? customDirect,
     List<String>? bypassApps,
+    List<RouteRule>? rules,
   })  : bypassApps = bypassApps ?? [],
+        // Нет новых правил — переносим старые «Свои правила».
+        rules = rules ?? migrateRules(customDirect ?? const [], customProxy ?? const []),
         favorites = favorites ?? [],
         aliases = aliases ?? {},
         customProxy = customProxy ?? [],
@@ -584,6 +589,27 @@ class AppSettings {
   List<String> customProxy;
   List<String> customDirect;
 
+  /// Свои правила маршрутизации по порядку (сверху важнее). customProxy и
+  /// customDirect остаются копией сайтов/IP для старых версий Nexus.
+  List<RouteRule> rules;
+
+  /// Записать правила и обновить старые списки.
+  void setRules(List<RouteRule> list) {
+    rules = list;
+    customProxy = [
+      for (final r in list)
+        if (r.enabled && r.action == RuleAction.proxy &&
+            (r.kind == RuleKind.domain || r.kind == RuleKind.ip))
+          r.value
+    ];
+    customDirect = [
+      for (final r in list)
+        if (r.enabled && r.action == RuleAction.direct &&
+            (r.kind == RuleKind.domain || r.kind == RuleKind.ip))
+          r.value
+    ];
+  }
+
   /// После отката: автообновление не предлагает сборки до этой включительно.
   int skippedBuild;
 
@@ -639,6 +665,7 @@ class AppSettings {
         'aliases': aliases,
         'customProxy': customProxy,
         'customDirect': customDirect,
+        'rules': rules.map((r) => r.toJson()).toList(),
         'bypassApps': bypassApps,
       });
 
@@ -701,6 +728,9 @@ class AppSettings {
         customDirect:
             (j['customDirect'] as List?)?.whereType<String>().toList(),
         bypassApps: (j['bypassApps'] as List?)?.whereType<String>().toList(),
+        rules: j['rules'] is List
+            ? (j['rules'] as List).map(RouteRule.fromJson).whereType<RouteRule>().toList()
+            : null,
       );
     } catch (_) {
       return AppSettings();

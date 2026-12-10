@@ -5,6 +5,7 @@ import 'package:flutter_v2ray_client/flutter_v2ray.dart';
 
 import '../models.dart';
 import '../l10n.dart';
+import 'route_rules.dart';
 
 /// Локальные порты ядра на Windows.
 const kSocksPort = 10808;
@@ -37,6 +38,7 @@ String buildXrayConfig(
   bool lockLocalProxy = false,
   List<String> customProxy = const [],
   List<String> customDirect = const [],
+  List<RouteRule>? userRules,
   bool blockAds = false,
   bool antiBlock = false,
   bool antiBlockFast = false,
@@ -188,6 +190,7 @@ String buildXrayConfig(
       'type': 'field',
       'ip': _privateNets,
       'outboundTag': 'direct',
+      'ruleTag': 'nx-private',
     },
   ];
 
@@ -201,15 +204,20 @@ String buildXrayConfig(
         .map((e) => 'domain:$e')
         .toList();
     if (doms.isNotEmpty) {
-      rules.add({'type': 'field', 'domain': doms, 'outboundTag': tag});
+      rules.add({'type': 'field', 'domain': doms, 'outboundTag': tag, 'ruleTag': 'user-$tag'});
     }
     if (ips.isNotEmpty) {
-      rules.add({'type': 'field', 'ip': ips, 'outboundTag': tag});
+      rules.add({'type': 'field', 'ip': ips, 'outboundTag': tag, 'ruleTag': 'user-$tag-ip'});
     }
   }
 
-  custom(customDirect, 'direct');
-  custom(customProxy, 'proxy');
+  if (userRules != null) {
+    // Свои правила по порядку (route_rules.dart).
+    rules.addAll(rulesToXray(userRules, desktop: desktop));
+  } else {
+    custom(customDirect, 'direct');
+    custom(customProxy, 'proxy');
+  }
 
   // Windows: программы через VPN или напрямую (по имени процесса).
   // Ядро сравнивает имена с учётом регистра, а пользователь пишет как
@@ -226,6 +234,7 @@ String buildXrayConfig(
       'type': 'field',
       'process': variants(appsDirect),
       'outboundTag': 'direct',
+      'ruleTag': 'nx-apps-direct',
     });
   }
   if (desktop && appsProxy.isNotEmpty) {
@@ -233,11 +242,21 @@ String buildXrayConfig(
       'type': 'field',
       'process': variants(appsProxy),
       'outboundTag': 'proxy',
+      'ruleTag': 'nx-apps-proxy',
     });
   }
 
   // Реклама и трекеры — в «чёрную дыру». Свои правила выше, поэтому
   // нужный сайт можно вернуть, добавив его в «Свои правила».
+  final needBlock = blockAds ||
+      (userRules ?? const []).any((r) => r.enabled && r.action == RuleAction.block);
+  if (needBlock) {
+    final obs = (cfg['outbounds'] as List?) ?? [];
+    if (!obs.any((o) => o is Map && o['tag'] == 'block')) {
+      obs.add({'tag': 'block', 'protocol': 'blackhole'});
+      cfg['outbounds'] = obs;
+    }
+  }
   if (blockAds) {
     final obs = (cfg['outbounds'] as List?) ?? [];
     if (!obs.any((o) => o is Map && o['tag'] == 'block')) {
@@ -255,6 +274,7 @@ String buildXrayConfig(
             : 'geosite:category-ads-all',
       ],
       'outboundTag': 'block',
+      'ruleTag': 'nx-ads',
     });
   }
 
@@ -267,6 +287,7 @@ String buildXrayConfig(
       'type': 'field',
       'domain': _alwaysProxy,
       'outboundTag': 'proxy',
+      'ruleTag': 'nx-slowed',
     });
     // Российские сайты и IP — напрямую, всё остальное — через Nexus.
     rules.addAll([
@@ -287,11 +308,13 @@ String buildXrayConfig(
           'domain:gosuslugi.ru',
         ],
         'outboundTag': 'direct',
+        'ruleTag': 'nx-ru-domains',
       },
       {
         'type': 'field',
         'ip': ['geoip:ru'],
         'outboundTag': 'direct',
+        'ruleTag': 'nx-ru-ip',
       },
     ]);
   }
@@ -312,16 +335,19 @@ String buildXrayConfig(
           if (kHasBlockedList) 'ext:$kBlockedListFile:ru-blocked',
         ],
         'outboundTag': 'proxy',
+        'ruleTag': 'nx-blocked',
       },
       {
         'type': 'field',
         'ip': ['geoip:telegram', '${d.ip}/32'],
         'outboundTag': 'proxy',
+        'ruleTag': 'nx-blocked-ip',
       },
       {
         'type': 'field',
         'network': 'tcp,udp',
         'outboundTag': 'direct',
+        'ruleTag': 'nx-rest-direct',
       },
     ]);
   }
@@ -426,6 +452,7 @@ String buildAutoConfig(
   bool lockLocalProxy = false,
   List<String> customProxy = const [],
   List<String> customDirect = const [],
+  List<RouteRule>? userRules,
   bool blockAds = false,
   bool antiBlock = false,
   bool antiBlockFast = false,
@@ -448,6 +475,7 @@ String buildAutoConfig(
         lockLocalProxy: lockLocalProxy,
         customProxy: customProxy,
         customDirect: customDirect,
+        userRules: userRules,
         blockAds: blockAds,
         antiBlock: antiBlock,
         antiBlockFast: antiBlockFast,
@@ -488,7 +516,7 @@ String buildAutoConfig(
   }
   // Всё, что не попало под правила, — тоже через балансировщик
   // (иначе Xray отправил бы это в первый исходящий напрямую).
-  rules.add({'type': 'field', 'network': 'tcp,udp', 'balancerTag': 'auto'});
+  rules.add({'type': 'field', 'network': 'tcp,udp', 'balancerTag': 'auto', 'ruleTag': 'nx-auto'});
   r['rules'] = rules;
   r['balancers'] = [
     {
@@ -548,6 +576,7 @@ void addDnsHijack(Map<String, dynamic> cfg, String inboundTag) {
     'inboundTag': [inboundTag],
     'port': '53',
     'outboundTag': 'dns-out',
+    'ruleTag': 'nx-dns',
   });
   routing['rules'] = rules;
   cfg['routing'] = routing;

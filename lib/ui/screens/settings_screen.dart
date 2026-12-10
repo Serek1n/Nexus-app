@@ -25,6 +25,7 @@ import '../../l10n.dart';
 import '../../services/support_report.dart';
 import '../../services/xray_errors.dart';
 import '../../services/server_score.dart';
+import 'rules_screen.dart';
 import '../../platform/secure_clipboard.dart';
 import '../../platform/keyring_box.dart';
 
@@ -32,78 +33,9 @@ import '../../platform/keyring_box.dart';
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
 
-  /// Свои правила маршрутизации: сайты/IP через VPN и напрямую.
-  Future<void> _editRules(BuildContext context) async {
-    final app = AppScope.read(context);
-    final viaVpn =
-        TextEditingController(text: app.settings.customProxy.join('\n'));
-    final direct =
-        TextEditingController(text: app.settings.customDirect.join('\n'));
-    InputDecoration deco(String hint) => InputDecoration(
-          hintText: hint,
-          hintStyle: TextStyle(color: NX.text3, fontSize: NXFont.body),
-        );
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: Text(tr('Свои правила')),
-        content: SizedBox(
-          width: 440,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                    tr('По одному сайту или IP в строке. Поддомены входят автоматически: «ozon.ru» — это и «www.ozon.ru». Свои правила важнее режима маршрутизации.'),
-                    style: TextStyle(color: NX.text2, fontSize: NXFont.sub)),
-                const SizedBox(height: 14),
-                Text(tr('Всегда через VPN'),
-                    style: TextStyle(fontWeight: FontWeight.w700)),
-                const SizedBox(height: 6),
-                TextField(
-                  controller: viaVpn,
-                  minLines: 3,
-                  maxLines: 6,
-                  decoration: deco('example.com'),
-                ),
-                const SizedBox(height: 14),
-                Text(tr('Всегда напрямую'),
-                    style: TextStyle(fontWeight: FontWeight.w700)),
-                const SizedBox(height: 6),
-                TextField(
-                  controller: direct,
-                  minLines: 3,
-                  maxLines: 6,
-                  decoration: deco('bank.ru\n192.168.0.0/16'),
-                ),
-              ],
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(c, false),
-              child: Text(tr('Отмена'))),
-          FilledButton(
-              onPressed: () => Navigator.pop(c, true),
-              child: Text(tr('Сохранить'))),
-        ],
-      ),
-    );
-    final p = parseRuleList(viaVpn.text), d = parseRuleList(direct.text);
-    viaVpn.dispose();
-    direct.dispose();
-    if (ok != true) return;
-    app.updateSettings((s) {
-      s.customProxy = p;
-      s.customDirect = d;
-    });
-    await app.reconnectIfActive();
-    if (context.mounted) {
-      toast(context, tr('Сохранено: через VPN {0}, напрямую {1}', [p.length, d.length]));
-    }
-  }
+  /// Свои правила маршрутизации и инспектор маршрутов — отдельный экран.
+  Future<void> _editRules(BuildContext context) => Navigator.of(context)
+      .push(MaterialPageRoute<void>(builder: (_) => const RulesScreen()));
 
   /// Windows: программы через VPN или напрямую (по имени процесса).
   Future<void> _editApps(BuildContext context) async {
@@ -371,9 +303,9 @@ class SettingsScreen extends StatelessWidget {
                               fontWeight: FontWeight.w700, fontSize: NXFont.title)),
                       const SizedBox(height: 2),
                       Text(
-                        st.customProxy.isEmpty && st.customDirect.isEmpty
-                            ? tr('Выберите сайты, которые всегда идут через VPN или напрямую')
-                            : tr('Через VPN: {0} · напрямую: {1}', [st.customProxy.length, st.customDirect.length]),
+                        st.rules.isEmpty
+                            ? tr('Сайты, IP, страны и программы — через VPN, напрямую или блок. Проверка «куда пойдёт адрес»')
+                            : tr('Правил: {0} · проверка «куда пойдёт адрес»', [st.rules.length]),
                         style:
                             TextStyle(color: NX.text2, fontSize: NXFont.sub),
                       ),
