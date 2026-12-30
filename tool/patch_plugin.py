@@ -268,6 +268,72 @@ def patch_dns(base: pathlib.Path) -> bool:
     return True
 
 
+FLAT_OUTBOUNDS = """            // Nexus: Xray 26.12 использует плоские настройки, включая конфиги плитки.
+            JSONArray outbounds = config_json.getJSONArray("outbounds");
+            for (int i = 0; i < outbounds.length(); i++) {
+                JSONObject outbound = outbounds.getJSONObject(i);
+                String protocol = outbound.optString("protocol");
+                String legacyKey;
+                switch (protocol) {
+                    case "vless":
+                    case "vmess":
+                        legacyKey = "vnext";
+                        break;
+                    case "trojan":
+                    case "shadowsocks":
+                    case "socks":
+                        legacyKey = "servers";
+                        break;
+                    default:
+                        continue;
+                }
+                JSONObject settings = outbound.optJSONObject("settings");
+                if (settings == null) continue;
+                JSONArray targets = settings.optJSONArray(legacyKey);
+                JSONObject target = targets == null ? null : targets.optJSONObject(0);
+                if (target == null) continue;
+                JSONArray users = target.optJSONArray("users");
+                JSONObject user = users == null ? null : users.optJSONObject(0);
+                if (user != null) {
+                    java.util.Iterator<String> keys = user.keys();
+                    while (keys.hasNext()) {
+                        String key = keys.next();
+                        target.put(key, user.get(key));
+                    }
+                }
+                target.remove("users");
+                outbound.put("settings", target);
+                outbound.remove("mux");
+            }
+            JSONObject endpoint = outbounds.getJSONObject(0).getJSONObject("settings");
+            // Старые Hysteria и WireGuard передавали адрес в служебном списке.
+            JSONArray servers = endpoint.optJSONArray("servers");
+            if (servers != null && servers.length() > 0) endpoint = servers.getJSONObject(0);
+            v2rayConfig.CONNECTED_V2RAY_SERVER_ADDRESS = endpoint.getString("address");
+            v2rayConfig.CONNECTED_V2RAY_SERVER_PORT = endpoint.getString("port");
+            config = config_json.toString();"""
+
+
+def patch_flat_outbounds(base: pathlib.Path) -> bool:
+    f = base / 'v2ray/utils/Utilities.java'
+    src = f.read_text(encoding='utf-8')
+    marker = 'JSONArray outbounds = config_json.getJSONArray("outbounds");'
+    if marker in src:
+        return True
+    selection = (
+        r'(?s)            try \{\n'
+        r'                v2rayConfig\.CONNECTED_V2RAY_SERVER_ADDRESS = config_json.*?'
+        r'                        \.getString\("port"\);\n            \} catch \(Exception e\) \{.*?'
+        r'                        \.getString\("port"\);\n            \}'
+    )
+    src, count = re.subn(selection, lambda _: FLAT_OUTBOUNDS, src)
+    if count != 1:
+        return False
+    f.write_text(src, encoding='utf-8')
+    print('Utilities.java: плоские настройки Xray и миграция сохранённых конфигов')
+    return True
+
+
 # Метки всех патчей: после запуска каждая должна быть в своём файле. Так
 # сборка падает, если плагин обновился и какой-то патч не встал.
 MARKERS = {
@@ -279,7 +345,10 @@ MARKERS = {
     'v2ray/services/V2rayProxyOnlyService.java': ['Nexus: процесс службы'],
     'v2ray/core/V2rayCoreManager.java': [
         'public void stopLoopOnly()', 'ensureTunInbound(config, 1400)'],
-    'v2ray/utils/Utilities.java': ['Nexus: плагин вставлял'],
+    'v2ray/utils/Utilities.java': [
+        'Nexus: плагин вставлял',
+        'v2rayConfig.CONNECTED_V2RAY_SERVER_PORT = endpoint.getString("port");',
+    ],
 }
 
 
@@ -324,6 +393,9 @@ def main() -> int:
         return 1
     if not patch_dns(base):
         print('Не удалось направить DNS в туннель — плагин изменился')
+        return 1
+    if not patch_flat_outbounds(base):
+        print('Не удалось добавить поддержку плоских настроек Xray — плагин изменился')
         return 1
     missing = verify(base)
     if missing:

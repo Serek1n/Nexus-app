@@ -88,4 +88,32 @@ void main() {
     expect(ss['network'], 'httpupgrade');
     expect(ss['httpupgradeSettings'], {'path': '/up', 'host': 'cdn.example.com'});
   });
+
+  test('Плоский SOCKS из Xray JSON сохраняет авторизацию', () {
+    final body = jsonEncode({
+      'outbounds': [
+        {
+          'tag': 'proxy',
+          'protocol': 'socks',
+          'settings': {
+            'address': 'example.com',
+            'port': 1080,
+            'user': 'user',
+            'pass': 'password:with:colons',
+          },
+        },
+      ],
+    });
+    final server = profileFromLink(extractLinks(body).single)!;
+    final cfg = jsonDecode(
+      buildXrayConfig(server, routing: RoutingMode.global, desktop: true),
+    ) as Map<String, dynamic>;
+    final proxy = (cfg['outbounds'] as List)
+        .cast<Map>()
+        .firstWhere((outbound) => outbound['tag'] == 'proxy');
+    expect(proxy['settings']['user'], 'user');
+    expect(proxy['settings']['pass'], 'password:with:colons');
+    expect(proxy['settings']['port'], 1080);
+  });
+
 }

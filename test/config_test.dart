@@ -73,7 +73,7 @@ void main() {
         .map((m) => m['type'])
         .toList();
     expect(udp, containsAll(['salamander', 'udphop']));
-    expect((ob['settings']['servers'] as List).first['address'], '5.6.7.8');
+    expect(ob['settings']['address'], '5.6.7.8');
   });
 
   group('Обход блокировок', () {

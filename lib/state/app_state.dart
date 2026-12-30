@@ -75,7 +75,8 @@ class AppState extends ChangeNotifier {
   bool windowVisible = true;
   DateTime? connectedAt;
   String? lastError;
-  bool pingingAll = false;
+  Future<void>? _allPings;
+  bool get pingingAll => _allPings != null;
   final Set<String> refreshing = {};
   String coreVersion = '…';
   bool coreUpdating = false;
@@ -1783,73 +1784,96 @@ class AppState extends ChangeNotifier {
     _notifyTimer = Timer(const Duration(milliseconds: 250), notifyListeners);
   }
 
-  Future<void> pingAll() async {
-    if (pingingAll) return;
-    pingingAll = true;
-    notifyListeners();
-    await pingMany(servers);
-    pingingAll = false;
-    notifyListeners();
+  Future<void> pingAll() {
+    return _allPings ??= Future<void>.microtask(() async {
+      try {
+        await pingMany(servers);
+      } finally {
+        _allPings = null;
+        notifyListeners();
+      }
+    });
   }
 
   /// Проверка группы серверов (например, одной подписки).
   Future<void> pingMany(Iterable<ServerProfile> list) async {
-    final queue = list.where((s) => !pinging.contains(s.id)).toList();
-    if (queue.isEmpty) return;
-    for (final s in queue) {
+    final queue = <ServerProfile>[];
+    for (final s in list) {
+      if (!pinging.add(s.id)) continue;
       s.ping = null;
-      pinging.add(s.id);
+      queue.add(s);
     }
+    if (queue.isEmpty) return;
+    _pingTotal += queue.length;
     notifyListeners();
-    final total = queue.length;
-    pingProgress = (0, total);
 
-    // ПК: пачками по 24 сервера на одно ядро — в разы быстрее, чем
-    // запускать ядро на каждый сервер. Не вышло — меряем по одному.
-    if (isDesktop && queue.length > 2) {
-      final rest = <ServerProfile>[];
-      while (queue.isNotEmpty) {
-        final chunk = queue.take(24).toList();
-        queue.removeRange(0, chunk.length);
-        final r = await core.pingBatch(chunk, _configFor);
-        if (r == null) {
-          rest.addAll(chunk);
-          continue;
-        }
-        for (final s in chunk) {
-          s.ping = r[s.id] ?? -1;
-          _noteLatency(s, s.ping);
-          pinging.remove(s.id);
-        }
-        pingProgress = (total - queue.length - rest.length, total);
-        _notifySoon();
-      }
-      queue.addAll(rest);
+    final pending = {for (final server in queue) server.id};
+    void finish(ServerProfile server, int delay) {
+      server.ping = delay;
+      _noteLatency(server, delay);
+      pending.remove(server.id);
+      pinging.remove(server.id);
+      _pingDone++;
+      _notifySoon();
     }
 
-    Future<void> worker() async {
-      while (queue.isNotEmpty) {
-        final s = queue.removeAt(0);
-        try {
-          s.ping = await core.ping(s, _configFor(s));
-        } catch (_) {
-          s.ping = -1;
+    try {
+      // ПК: одно ядро на 24 сервера. Не вышло — меряем по одному.
+      final remaining = <ServerProfile>[];
+      if (isDesktop && queue.length > 2) {
+        for (var start = 0; start < queue.length; start += 24) {
+          final chunk = queue.sublist(start, math.min(start + 24, queue.length));
+          Map<String, int>? delays;
+          try {
+            delays = await core.pingBatch(chunk, _configFor);
+          } catch (_) {
+            // Ошибка пакетного замера не отменяет индивидуальные проверки.
+          }
+          for (final server in chunk) {
+            final delay = delays?[server.id];
+            if (delay == null) {
+              remaining.add(server);
+            } else {
+              finish(server, delay);
+            }
+          }
         }
-        _noteLatency(s, s.ping);
-        pinging.remove(s.id);
-        pingProgress = (total - queue.length, total);
-        _notifySoon();
+      } else {
+        remaining.addAll(queue);
       }
-    }
 
-    // По одному: на ПК не больше 4 ядер разом, на Android — 5 замеров.
-    await Future.wait(List.generate(isDesktop ? 4 : 5, (_) => worker()));
-    pingProgress = null;
-    notifyListeners();
+      var next = 0;
+      Future<void> worker() async {
+        while (next < remaining.length) {
+          final server = remaining[next++];
+          var delay = -1;
+          try {
+            delay = await core.ping(server, _configFor(server));
+          } catch (_) {}
+          finish(server, delay);
+        }
+      }
+
+      final workers = math.min(isDesktop ? 4 : 5, remaining.length);
+      await Future.wait(List.generate(workers, (_) => worker()));
+    } finally {
+      pinging.removeAll(pending);
+      _pingDone += pending.length;
+      if (_pingDone == _pingTotal) {
+        _pingDone = 0;
+        _pingTotal = 0;
+      }
+      _notifyTimer?.cancel();
+      notifyListeners();
+    }
   }
 
+  int _pingDone = 0;
+  int _pingTotal = 0;
+
   /// Прогресс массовой проверки: (готово, всего); null — не идёт.
-  (int, int)? pingProgress;
+  (int, int)? get pingProgress =>
+      _pingTotal == 0 ? null : (_pingDone, _pingTotal);
 
   /// Своё название сервера («» — вернуть исходное).
   void renameServer(ServerProfile s, String name) {
@@ -2300,6 +2324,7 @@ class AppState extends ChangeNotifier {
     if (last != null && DateTime.now().difference(last) < const Duration(minutes: 5)) return;
     try {
       final r = await AccountLink.sync(api, token);
+      if (!subscriptions.contains(sub) || sub.linkToken != token) return;
       _linkSyncedAt[sub.id] = DateTime.now();
       if (r.api != null) sub.linkApi = r.api;
       if (r.account != null && r.account!.isNotEmpty) sub.linkAccount = r.account;
@@ -2308,6 +2333,7 @@ class AppState extends ChangeNotifier {
       }
       _save();
     } on LinkRevoked {
+      if (!subscriptions.contains(sub) || sub.linkToken != token) return;
       // Устройство отключили в боте (/nexus → «Отключить все»).
       final kind = LinkKindName.parse(sub.linkKind)?.title ?? '';
       sub
@@ -2323,11 +2349,13 @@ class AppState extends ChangeNotifier {
 
   Future<void> refresh(Subscription sub, {bool silent = false}) async {
     // Уже обновляется (таймер, подключение, кнопка) — второй запрос не нужен.
-    if (!refreshing.add(sub.id)) return;
+    if (!subscriptions.contains(sub) || !refreshing.add(sub.id)) return;
     notifyListeners();
     try {
       await _syncLink(sub);
+      if (!subscriptions.contains(sub)) return;
       final res = await _fetchSub(sub);
+      if (!subscriptions.contains(sub)) return;
       // Сохраняем выбор сервера, если он остался в подписке.
       final sel = selected;
       final keepLink = sel?.subscriptionId == sub.id ? sel?.link : null;
@@ -2345,17 +2373,15 @@ class AppState extends ChangeNotifier {
       _applyAliases();
       if (keepLink != null) {
         final match =
-            res.servers.where((s) => _sameLink(s.link, keepLink)).toList();
-        final byName = res.servers.where((s) => s.name == keepName).toList();
-        selectedId = match.isNotEmpty
-            ? match.first.id
-            : byName.isNotEmpty
-                ? byName.first.id
-                : res.servers.first.id;
+            res.servers.where((s) => _sameLink(s.link, keepLink)).firstOrNull ??
+                res.servers.where((s) => s.name == keepName).firstOrNull ??
+                res.servers.first;
+        selectedId = match.id;
       }
       sub.error = null;
       _save();
     } catch (e) {
+      if (!subscriptions.contains(sub)) return;
       sub.error = _msg(e);
       if (!silent) lastError = tr('Обновление «{0}»: {1}', [sub.title, _msg(e)]);
     } finally {
@@ -2365,7 +2391,8 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> refreshAll({bool silent = false}) async {
-    await Future.wait(subscriptions.map((s) => refresh(s, silent: silent)));
+    final snapshot = List.of(subscriptions);
+    await Future.wait(snapshot.map((sub) => refresh(sub, silent: silent)));
   }
 
   void removeSubscription(Subscription sub) {
@@ -2550,6 +2577,7 @@ class AppState extends ChangeNotifier {
     _retryTimer?.cancel();
     _connectGuard?.cancel();
     _notifyTimer?.cancel();
+    _bookSave?.cancel();
     _startPing?.cancel();
     _stopHealth();
     core.dispose();

@@ -33,30 +33,37 @@ class _ServersScreenState extends State<ServersScreen> {
   bool _onlyAlive = false;
 
   /// Избранные — всегда сверху; внутри — по задержке, если выбрано.
-  List<ServerProfile> _sorted(List<ServerProfile> list) {
-    final app = AppScope.read(context);
-    int fav(ServerProfile s) => app.isFavorite(s) ? 0 : 1;
+  void _sort(List<ServerProfile> list, Set<String> favorites) {
+    int fav(ServerProfile s) => favorites.contains(s.favKey) ? 0 : 1;
     int key(ServerProfile s) =>
         (s.ping == null || s.ping! < 0) ? 1 << 30 : s.ping!;
-    final out = [...list];
-    out.sort((a, b) {
+    list.sort((a, b) {
       final f = fav(a).compareTo(fav(b));
       if (f != 0 || !_byPing) return f;
       return key(a).compareTo(key(b));
     });
-    return out;
   }
 
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
-    // Группы: (ключ, название, серверы).
-    final all = <(String, String, List<ServerProfile>)>[];
-    for (final sub in app.subscriptions) {
-      all.add((sub.id, sub.title, _sorted(app.serversOf(sub.id))));
+    final favorites = app.settings.favorites.toSet();
+    final bySubscription = <String?, List<ServerProfile>>{};
+    final favs = <ServerProfile>[];
+    var dead = 0;
+    for (final server in app.servers) {
+      (bySubscription[server.subscriptionId] ??= []).add(server);
+      if (favorites.contains(server.favKey)) favs.add(server);
+      if ((server.ping ?? 0) < 0) dead++;
     }
-    final manual = _sorted(app.serversOf(null));
-    if (manual.isNotEmpty) all.add(('', tr('Добавлены вручную'), manual));
+
+    // Группы: (ключ, название, серверы).
+    final manual = bySubscription[null];
+    final all = <(String, String, List<ServerProfile>)>[
+      for (final sub in app.subscriptions)
+        (sub.id, sub.title, bySubscription[sub.id] ?? []),
+      if (manual != null) ('', tr('Добавлены вручную'), manual),
+    ];
 
     // При большом числе подписок сразу сворачиваем всё, кроме группы
     // с выбранным сервером, — список не превращается в простыню.
@@ -77,15 +84,16 @@ class _ServersScreenState extends State<ServersScreen> {
             s.cleanName.toLowerCase().contains(_q) ||
             s.host.toLowerCase().contains(_q));
 
-    final favs = app.servers.where(app.isFavorite).toList();
     final List<(String, String, List<ServerProfile>)> groups = switch (_filter) {
       null => all,
-      '★' => [('★', tr('Избранное'), _sorted(favs))],
+      '★' => [('★', tr('Избранное'), favs)],
       final f => all.where((g) => g.$1 == f).toList(),
     };
+    for (final (_, _, servers) in groups) {
+      _sort(servers, favorites);
+    }
     // Поиск или фильтр — показываем группы развёрнутыми.
     final forceOpen = _q.isNotEmpty || _filter != null;
-    final dead = app.servers.where((s) => (s.ping ?? 0) < 0).length;
     final sp = app.speedAllProgress;
     final prog = app.pingProgress ?? sp;
 

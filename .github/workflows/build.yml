@@ -42,21 +42,28 @@ jobs:
   check:
     name: Проверка версии Xray
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     outputs:
-      xray: ${{ steps.c.outputs.xray }}
+      xray: ${{ steps.version.outputs.xray }}
       build: ${{ steps.c.outputs.build }}
       release: ${{ steps.c.outputs.release }}
       prerelease: ${{ steps.c.outputs.prerelease }}
       run: ${{ steps.c.outputs.run }}
     steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - id: version
+        run: |
+          XRAY=$(bash tool/xray_version.sh)
+          echo "Общая версия Xray: $XRAY"
+          echo "xray=$XRAY" >> "$GITHUB_OUTPUT"
       - id: c
         env:
           GH_TOKEN: ${{ secrets.RELEASES_TOKEN || github.token }}
+          XRAY: ${{ steps.version.outputs.xray }}
         run: |
-          XRAY=$(git ls-remote --tags --refs https://github.com/2dust/AndroidLibXrayLite.git \
-                 | awk -F/ '{print $3}' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
-          echo "Последний Xray для Android: $XRAY"
-          echo "xray=$XRAY" >> $GITHUB_OUTPUT
           echo "build=$(( ${{ github.run_number }} + 100 ))" >> $GITHUB_OUTPUT
 
           RELEASE=true; PRE=false; RUN=true
@@ -224,23 +231,16 @@ jobs:
 
       # ── Свежее ядро Xray: собираем libv2ray.aar из 2dust/AndroidLibXrayLite ──
       - name: Исходники ядра Xray ${{ env.XRAY }}
-        id: alx
-        continue-on-error: true
         run: |
           git clone -q --depth 1 --branch "$XRAY" https://github.com/2dust/AndroidLibXrayLite.git alx
           cp tool/xray-android/protector.go alx/
 
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
-        if: steps.alx.outcome == 'success'
-        continue-on-error: true
         with:
           go-version-file: alx/go.mod
           cache: false
 
       - name: Сборка ядра Xray для Android
-        id: aar
-        if: steps.alx.outcome == 'success'
-        continue-on-error: true
         run: |
           set -eo pipefail
           cd alx
@@ -277,14 +277,8 @@ jobs:
 
       - name: Итог по ядру
         run: |
-          if [ "${{ steps.aar.outcome }}" = "success" ]; then
-            echo "CORE=${XRAY#v}" >> $GITHUB_ENV
-            echo "### ✅ Android: собран свежий Xray ${XRAY#v}" >> $GITHUB_STEP_SUMMARY
-          else
-            echo "CORE=встроенное" >> $GITHUB_ENV
-            echo "::warning::Не удалось собрать свежий Xray — используется ядро, встроенное в плагин"
-            echo "### ⚠️ Android: свежий Xray не собран, использовано встроенное ядро" >> $GITHUB_STEP_SUMMARY
-          fi
+          echo "CORE=${XRAY#v}" >> "$GITHUB_ENV"
+          echo "### ✅ Android: собран Xray ${XRAY#v}" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Ключ проверки обновлений
         shell: bash
@@ -424,8 +418,6 @@ jobs:
         run: |
           # Та же версия Xray, что и в сборке для Android (одна на все системы).
           $base = "https://github.com/XTLS/Xray-core/releases/download/$env:XRAY"
-          try { Invoke-WebRequest "$base/Xray-windows-64.zip.dgst" -Method Head -MaximumRetryCount 2 -RetryIntervalSec 5 | Out-Null }
-          catch { $base = "https://github.com/XTLS/Xray-core/releases/latest/download"; Write-Host "Xray $env:XRAY не найден — беру последний" }
           Invoke-WebRequest "$base/Xray-windows-64.zip" -MaximumRetryCount 4 -RetryIntervalSec 5 -OutFile xray.zip
           Invoke-WebRequest "$base/Xray-windows-64.zip.dgst" -MaximumRetryCount 4 -RetryIntervalSec 5 -OutFile xray.dgst
           $want = ((Get-Content xray.dgst -Raw) | Select-String -Pattern 'SHA2-256=\s*([0-9a-fA-F]{64})').Matches[0].Groups[1].Value.ToLower()
@@ -600,8 +592,6 @@ jobs:
           set -e
           # Та же версия Xray, что и в сборке для Android (одна на все системы).
           base=https://github.com/XTLS/Xray-core/releases/download/$XRAY
-          curl -fsIL --retry 2 --retry-delay 5 -o /dev/null "$base/Xray-linux-64.zip.dgst" \
-            || { base=https://github.com/XTLS/Xray-core/releases/latest/download; echo "Xray $XRAY не найден — беру последний"; }
           curl -fsSL --retry 4 --retry-all-errors --retry-delay 5 -o xray.zip "$base/Xray-linux-64.zip"
           curl -fsSL --retry 4 --retry-all-errors --retry-delay 5 -o xray.dgst "$base/Xray-linux-64.zip.dgst"
           want=$(grep -oE 'SHA2-256=\s*[0-9a-fA-F]{64}' xray.dgst | grep -oE '[0-9a-fA-F]{64}' | tr A-F a-f)
@@ -780,8 +770,6 @@ jobs:
           set -e
           # Та же версия Xray, что и в сборке для Android (одна на все системы).
           base=https://github.com/XTLS/Xray-core/releases/download/$XRAY
-          curl -fsIL --retry 2 --retry-delay 5 -o /dev/null "$base/Xray-macos-64.zip.dgst" \
-            || { base=https://github.com/XTLS/Xray-core/releases/latest/download; echo "Xray $XRAY не найден — беру последний"; }
           for a in macos-64 macos-arm64-v8a; do
             curl -fsSL --retry 4 --retry-all-errors --retry-delay 5 -o "x-$a.zip" "$base/Xray-$a.zip"
             curl -fsSL --retry 4 --retry-all-errors --retry-delay 5 -o "x-$a.dgst" "$base/Xray-$a.zip.dgst"
@@ -907,8 +895,7 @@ jobs:
     runs-on: macos-15
     env:
       BUILD: ${{ needs.check.outputs.build }}
-      # libXray на Xray 26.10.31 (то же ядро, что у Nexus на других системах).
-      LIBXRAY_REF: 645bf9a36b7d26420e1e8d471620cbe133d9b2ae
+      XRAY: ${{ needs.check.outputs.xray }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
@@ -917,13 +904,12 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: LibXray.xcframework
-          key: libxray-ios-${{ env.LIBXRAY_REF }}
+          key: libxray-ios-${{ env.XRAY }}
 
       - name: Исходники libXray
         if: steps.lx.outputs.cache-hit != 'true'
         run: |
-          git clone -q https://github.com/XTLS/libXray lx
-          git -C lx checkout -q "$LIBXRAY_REF"
+          git clone -q --depth 1 --branch "$XRAY" https://github.com/XTLS/libXray lx
 
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         if: steps.lx.outputs.cache-hit != 'true'

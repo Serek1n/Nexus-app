@@ -200,9 +200,11 @@ String? _xrayOne(Map<String, dynamic> o, Object? name) {
     case 'socks':
       if (addr == null || port == null) return null;
       final u = _m((server['users'] as List?)?.firstOrNull);
-      final auth = u['user'] == null
+      final username = u['user'] ?? st['user'];
+      final password = u['pass'] ?? st['pass'] ?? '';
+      final auth = username == null
           ? ''
-          : '${base64Url.encode(utf8.encode('${u['user']}:${u['pass'] ?? ''}')).replaceAll('=', '')}@';
+          : '${base64Url.encode(utf8.encode('$username:$password'))}@';
       return 'socks://$auth${_host(addr)}:$port#${_name(name)}';
     case 'hysteria':
       if (addr == null || port == null) return null;

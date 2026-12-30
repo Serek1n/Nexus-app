@@ -170,6 +170,7 @@ String buildXrayConfig(
     }
   }
 
+  _flattenOutboundSettings(cfg);
   _patchHysteria2(cfg, server.link);
   _patchShareParams(cfg, server.link);
   if (antiBlock) _addFragment(cfg, fast: antiBlockFast);
@@ -421,7 +422,8 @@ Map<String, dynamic>? wireguardOutbound(String link) {
       ],
       if (mtu != null && mtu >= 576 && mtu <= 1500) 'mtu': mtu,
       if (reserved.length == 3) 'reserved': reserved,
-      // Для плагина Android: он ищет адрес сервера в settings.servers.
+      // Для Android и настольного kill switch: адрес WireGuard находится
+      // в peers.endpoint, а поле address содержит адрес самого туннеля.
       'servers': [
         {'address': u.host, 'port': port},
       ],
@@ -640,6 +642,33 @@ void _addFragment(Map<String, dynamic> cfg, {bool fast = false}) {
   }
 }
 
+/// Парсер ссылок ещё выдаёт вложенные настройки, удалённые в Xray 26.12.
+void _flattenOutboundSettings(Map<String, dynamic> cfg) {
+  for (final outbound in (cfg['outbounds'] as List).whereType<Map>()) {
+    final protocol = outbound['protocol'];
+    final settings = outbound['settings'];
+    if (settings is! Map) continue;
+
+    final legacyKey = switch (protocol) {
+      'vless' || 'vmess' => 'vnext',
+      'trojan' || 'shadowsocks' || 'socks' => 'servers',
+      _ => null,
+    };
+    if (legacyKey != null) {
+      final target = (settings[legacyKey] as List?)?.firstOrNull as Map?;
+      if (target != null) {
+        final user = (target['users'] as List?)?.firstOrNull as Map?;
+        outbound['settings'] = {
+          ...target,
+          if (user != null) ...user,
+        }..remove('users');
+      }
+    }
+    // Парсер всегда отключает Mux. Отсутствие поля сохраняет это поведение.
+    outbound.remove('mux');
+  }
+}
+
 /// Hysteria2: плагин понимает не все параметры ссылки 3x-ui (alpn, obfs
 /// salamander/gecko, mport, ech) — без них сервер не отвечает. Собираем
 /// настройки так же, как это делает сама панель 3x-ui для Xray 26.
@@ -689,18 +718,6 @@ void _patchHysteria2(Map<String, dynamic> cfg, String link) {
     hs['udpIdleTimeout'] ??= 60;
     hs.removeWhere((_, v) => v == null);
     ss['hysteriaSettings'] = hs;
-
-    // Плагин Android ищет адрес сервера в settings.vnext или
-    // settings.servers; у Hysteria их нет — без этого VPN не запускается
-    // и «Подключение…» крутится бесконечно. Xray лишнее поле игнорирует.
-    final st = (ob['settings'] as Map?)?.cast<String, dynamic>() ??
-        <String, dynamic>{};
-    if (st['address'] != null && st['servers'] == null) {
-      st['servers'] = [
-        {'address': st['address'], 'port': st['port'] ?? 443}
-      ];
-    }
-    ob['settings'] = st;
 
     final fm = (ss['finalmask'] as Map?)?.cast<String, dynamic>() ??
         <String, dynamic>{};

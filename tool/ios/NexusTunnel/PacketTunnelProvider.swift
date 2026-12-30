@@ -34,6 +34,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
       return
     }
     if let f = fresh { Self.saveConfig(f) }
+    Self.migrateOutbounds(&cfg)
     probe = Self.probeAddress(cfg)
     let dns = Self.dnsServer(cfg)
     let s = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: "127.0.0.1")
@@ -81,6 +82,28 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         completionHandler(nil)
       }
     }
+  }
+
+  /// Конфиги, сохранённые до обновления ядра, нужны для автоподключения.
+  private static func migrateOutbounds(_ cfg: inout [String: Any]) {
+    guard var outbounds = cfg["outbounds"] as? [[String: Any]] else { return }
+    for i in outbounds.indices {
+      let key: String
+      switch outbounds[i]["protocol"] as? String {
+      case "vless", "vmess": key = "vnext"
+      case "trojan", "shadowsocks", "socks": key = "servers"
+      default: continue
+      }
+      guard let settings = outbounds[i]["settings"] as? [String: Any],
+        var endpoint = (settings[key] as? [[String: Any]])?.first
+      else { continue }
+      if let user = (endpoint.removeValue(forKey: "users") as? [[String: Any]])?.first {
+        endpoint.merge(user) { _, value in value }
+      }
+      outbounds[i]["settings"] = endpoint
+      outbounds[i].removeValue(forKey: "mux")
+    }
+    cfg["outbounds"] = outbounds
   }
 
   /// Адрес служебного входа для проверок и статистики («логин:пароль@
