@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import '../l10n.dart';
 import '../models.dart';
 import '../services/config_builder.dart';
+import '../services/net_probe.dart';
 import 'vpn_core.dart';
 
 /// iOS: Xray работает в расширении NexusTunnel (Network Extension,
@@ -330,24 +331,8 @@ class IosCore extends VpnCore {
 
   @override
   Future<int> connectedDelay(ServerProfile server) async {
-    final p = activeProxy;
-    if (p == null) return -1;
-    final c = HttpClient()
-      ..findProxy = ((_) => 'PROXY $p')
-      ..connectionTimeout = const Duration(seconds: 6);
-    final sw = Stopwatch()..start();
-    try {
-      final req = await c
-          .getUrl(Uri.parse('https://www.gstatic.com/generate_204'))
-          .timeout(const Duration(seconds: 8));
-      final res = await req.close().timeout(const Duration(seconds: 8));
-      await res.drain<void>();
-      return res.statusCode == 204 ? sw.elapsedMilliseconds.clamp(1, 9999) : -1;
-    } catch (_) {
-      return -1;
-    } finally {
-      c.close(force: true);
-    }
+    final proxy = activeProxy;
+    return proxy == null ? -1 : NetProbe.proxyDelay(proxy);
   }
 
   @override

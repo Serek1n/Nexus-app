@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:cryptography/cryptography.dart' as cg;
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:http/http.dart' as http;
 
 import '../platform/android_system.dart';
@@ -75,18 +76,33 @@ class AppUpdater {
     return 0;
   }
 
+  /// Inno Setup оставляет пару uninsNNN.exe / uninsNNN.dat в каталоге
+  /// программы при установке для себя, для всех или в выбранный каталог.
+  @visibleForTesting
+  static Future<bool> hasWindowsUninstaller(Directory directory) async {
+    final names = <String>{};
+    try {
+      await for (final entry in directory.list(followLinks: false)) {
+        if (entry is File) names.add(entry.uri.pathSegments.last.toLowerCase());
+      }
+    } on FileSystemException {
+      return false;
+    }
+    final uninstallExe = RegExp(r'^unins[0-9]+\.exe$');
+    return names.any((name) =>
+        uninstallExe.hasMatch(name) &&
+        names.contains('${name.substring(0, name.length - 4)}.dat'));
+  }
+
   /// Какие файлы релиза подходят этому устройству (по порядку предпочтения).
   static Future<List<bool Function(String)>> _wanted() async {
     if (Platform.isWindows) {
-      // Установлен установщиком — обновляем установщиком; портативная версия — архивом.
-      final installed = File(Platform.resolvedExecutable)
-          .parent
-          .path
-          .toLowerCase()
-          .endsWith(r'\programs\nexus');
-      bool setup(String n) => n.startsWith('Nexus-Setup-') && n.endsWith('.exe');
-      bool zip(String n) => n == 'Nexus-Windows-x64.zip';
-      return installed ? [setup, zip] : [zip];
+      final installed = await hasWindowsUninstaller(
+        File(Platform.resolvedExecutable).parent,
+      );
+      return installed
+          ? [(n) => n.startsWith('Nexus-Setup-') && n.endsWith('.exe')]
+          : [(n) => n == 'Nexus-Windows-x64.zip'];
     }
     if (Platform.isLinux) {
       // Установлен пакетом .deb (/opt/nexus) — обновление тоже пакетом.

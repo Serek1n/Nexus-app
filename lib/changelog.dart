@@ -5,7 +5,7 @@ import 'l10n.dart';
 import 'ui/theme.dart';
 
 /// Текущая версия приложения (передаётся сборкой).
-const appVersion = String.fromEnvironment('APP_VERSION', defaultValue: '2.6.1');
+const appVersion = String.fromEnvironment('APP_VERSION', defaultValue: '2.6.2');
 
 /// Сборка из ветки beta (передаётся сборкой).
 const isBetaBuild = String.fromEnvironment('APP_CHANNEL') == 'beta';
@@ -18,6 +18,13 @@ const appVersionLabel = isBetaBuild
 /// Список изменений. Новая версия — сверху, пункты — коротко.
 /// Отсюда же CI берёт текст для описания релиза на GitHub.
 const changelog = <(String, List<String>)>[
+  ('2.6.2', [
+    'Windows: обновление выбирает установщик и для Nexus, установленного в Program Files или в своей папке',
+    'Проверка соединения использует запасной адрес Cloudflare, если основной адрес недоступен',
+    'Кнопка подключения доступна экранным дикторам и правильно озвучивает действие',
+    'Linux: в пакет добавлена зависимость libgles2 для запуска на минимальных системах',
+    'Ускорены выбор сервера в режиме «Авто», импорт списка ключей и отрисовка индикатора подключения',
+  ]),
   ('2.6.1', [
     'Xray 26.12.22: обновлены конфиги VLESS, VMess, Trojan, Shadowsocks и SOCKS',
     'Android и iOS: сохранённые конфиги автоподключения переводятся в новый формат Xray',

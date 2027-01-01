@@ -8,6 +8,7 @@ import 'package:flutter_v2ray_client/flutter_v2ray.dart';
 import '../models.dart';
 import '../platform/android_system.dart';
 import '../services/config_builder.dart';
+import '../services/net_probe.dart';
 import '../services/ru_apps.dart';
 import 'vpn_core.dart';
 import '../l10n.dart';
@@ -272,6 +273,8 @@ class AndroidCore extends VpnCore {
 
   @override
   Future<int> connectedDelay(ServerProfile server) async {
+    final proxy = activeProxy;
+    if (proxy != null) return NetProbe.proxyDelay(proxy);
     try {
       final d = await _v2ray
           .getConnectedServerDelay()

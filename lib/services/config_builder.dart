@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:flutter_v2ray_client/flutter_v2ray.dart';
 
+import 'net_probe.dart';
 import '../models.dart';
 import '../l10n.dart';
 import 'route_rules.dart';
@@ -278,6 +279,13 @@ String buildXrayConfig(
       'ruleTag': 'nx-ads',
     });
   }
+
+  rules.add({
+    'type': 'field',
+    'domain': [for (final host in NetProbe.delayHosts) 'full:$host'],
+    'outboundTag': 'proxy',
+    'ruleTag': 'nx-probe',
+  });
 
   if (routing == RoutingMode.smart) {
     // Сервисы, заблокированные или замедленные в России, — всегда через

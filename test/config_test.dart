@@ -187,6 +187,17 @@ void main() {
     }), {'nx-0': 120, 'nx-1': -1});
   });
 
+  test('Проверки задержки используют прокси в режиме «Только заблокированное»', () {
+    final cfg = _cfg(_vless, routing: RoutingMode.blocked);
+    final rules = (cfg['routing']['rules'] as List).cast<Map>();
+    final probe = rules.firstWhere((rule) => rule['ruleTag'] == 'nx-probe');
+    expect(probe['domain'], ['full:www.gstatic.com', 'full:cp.cloudflare.com']);
+    expect(probe['outboundTag'], 'proxy');
+    expect(rules.indexOf(probe), lessThan(rules.indexWhere(
+      (rule) => rule['network'] == 'tcp,udp' && rule['outboundTag'] == 'direct',
+    )));
+  });
+
   test('Android: режим прокси с паролем, режим VPN — случайный пароль', () {
     Map socks(Map<String, dynamic> c) => (c['inbounds'] as List)
         .cast<Map>()

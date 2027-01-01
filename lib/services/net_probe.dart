@@ -18,6 +18,47 @@ class NetProbe {
     ..connectionTimeout = const Duration(seconds: 8)
     ..userAgent = 'Nexus';
 
+  static const delayHosts = ['www.gstatic.com', 'cp.cloudflare.com'];
+
+  /// Измеряет HTTPS-запрос через прокси. Второй адрес используется,
+  /// если первый недоступен. [warm] повторяет запрос по открытому соединению.
+  static Future<int> proxyDelay(
+    String proxy, {
+    bool warm = false,
+    Duration timeout = const Duration(seconds: 4),
+  }) async {
+    for (final host in delayHosts) {
+      final client = _client(proxy);
+      final url = Uri.https(host, '/generate_204');
+      Future<int> measure() async {
+        final sw = Stopwatch()..start();
+        final request = await client.getUrl(url);
+        request.followRedirects = false;
+        final response = await request.close();
+        if (response.statusCode != HttpStatus.noContent) {
+          throw HttpException('HTTP ${response.statusCode}', uri: url);
+        }
+        await response.drain<void>();
+        return sw.elapsedMilliseconds.clamp(1, 9999);
+      }
+
+      try {
+        final first = await measure().timeout(timeout);
+        if (!warm) return first;
+        try {
+          return await measure().timeout(timeout);
+        } catch (_) {
+          return first;
+        }
+      } catch (_) {
+        // Переходим к следующему адресу.
+      } finally {
+        client.close(force: true);
+      }
+    }
+    return -1;
+  }
+
   /// IP выхода по cdn-cgi/trace Cloudflare. null — не удалось.
   /// [proxy] == null — обычным путём системы (в режиме TUN так видно,
   /// действительно ли трафик компьютера уходит в туннель).

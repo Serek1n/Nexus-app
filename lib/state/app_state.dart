@@ -1453,14 +1453,18 @@ class AppState extends ChangeNotifier {
   List<ServerProfile> autoPool([ServerProfile? around]) {
     final s = around ?? selected;
     if (s == null) return const [];
-    final list = serversOf(s.subscriptionId)
-        .where((x) => x.ping == null || x.ping! > 0)
-        .where((x) => !settings.autoExclude.contains(x.aliasKey))
-        .toList()
-      // Сначала — с лучшей оценкой (задержка, потери, стабильность), а не
-      // только самые быстрые по последнему замеру.
-      ..sort((a, b) => scoreOf(b).total.compareTo(scoreOf(a).total));
-    final pool = list.take(isDesktop ? 10 : 6).toList();
+    final excluded = settings.autoExclude.toSet();
+    final profile = pickProfile;
+    // Оценка учитывает историю и профиль выбора. Считаем её один раз
+    // на сервер, чтобы сортировка не пересчитывала историю на каждом сравнении.
+    final ranked = [
+      for (final server in servers)
+        if (server.subscriptionId == s.subscriptionId &&
+            (server.ping == null || server.ping! > 0) &&
+            !excluded.contains(server.aliasKey))
+          (server, scoreServer(server, serverBook.byKey[server.aliasKey], profile).total),
+    ]..sort((a, b) => b.$2.compareTo(a.$2));
+    final pool = [for (final (server, _) in ranked.take(isDesktop ? 10 : 6)) server];
     return pool.isEmpty ? [s] : pool;
   }
 
@@ -1964,8 +1968,9 @@ class AppState extends ChangeNotifier {
     }
     var added = 0;
     ServerProfile? first;
+    final existingLinks = {for (final server in servers) server.link};
     for (final l in links) {
-      if (servers.any((s) => s.link == l)) continue;
+      if (!existingLinks.add(l)) continue;
       final p = profileFromLink(l);
       if (p != null) {
         servers.add(p);
