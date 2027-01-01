@@ -11,6 +11,7 @@ import 'package:http/io_client.dart';
 import '../models.dart';
 import 'config_builder.dart';
 import 'formats.dart';
+import 'naive_profile.dart';
 import '../l10n.dart';
 
 const supportedSchemes = [
@@ -23,6 +24,7 @@ const supportedSchemes = [
   'hy2',
   'wireguard',
   'wg',
+  ...naiveSchemes,
 ];
 
 String newId() {
@@ -89,6 +91,19 @@ List<String> extractLinks(String raw) {
 
 /// Превращает ссылку в профиль. Возвращает null, если ссылку не удалось разобрать.
 ServerProfile? profileFromLink(String link, {String? subscriptionId}) {
+  if (isNaiveLink(link)) {
+    final parsed = parseNaiveLink(link);
+    if (parsed == null) return null;
+    return ServerProfile(
+      id: newId(),
+      link: link,
+      name: parsed.name,
+      protocol: 'NaiveProxy',
+      host: parsed.endpoint.host,
+      port: parsed.endpoint.hasPort ? parsed.endpoint.port : 443,
+      subscriptionId: subscriptionId,
+    );
+  }
   if (isWireguardLink(link)) {
     if (wireguardOutbound(link) == null) return null;
     final u = Uri.tryParse(link.trim().replaceFirst(
@@ -195,8 +210,6 @@ const _foreignSchemes = {
   'hy': 'Hysteria 1',
   'anytls': 'AnyTLS',
   'ssr': 'ShadowsocksR',
-  'naive+https': 'NaiveProxy',
-  'naive': 'NaiveProxy',
   'juicity': 'Juicity',
   'mieru': 'Mieru',
   'ssh': 'SSH',

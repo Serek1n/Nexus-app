@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter_v2ray_client/flutter_v2ray.dart';
 
 import 'net_probe.dart';
+import 'naive_profile.dart';
 import '../models.dart';
 import '../l10n.dart';
 import 'route_rules.dart';
@@ -48,20 +49,33 @@ String buildXrayConfig(
   List<String> appsDirect = const [],
   String dns = 'cloudflare',
 }) {
-  // WireGuard плагин не разбирает: берём общий каркас конфига от
-  // любой ссылки и подставляем исходящий WireGuard.
-  final wg = isWireguardLink(server.link) ? wireguardOutbound(server.link) : null;
-  if (isWireguardLink(server.link) && wg == null) {
-    throw Exception('Неполная ссылка WireGuard');
+  // WireGuard и NaiveProxy не разбираются плагином. Для них используем
+  // обычный каркас и подставляем нужный исходящий транспорт.
+  Map<String, dynamic>? outbound;
+  if (isWireguardLink(server.link)) {
+    outbound = wireguardOutbound(server.link);
+    if (outbound == null) throw Exception('Неполная ссылка WireGuard');
+  } else if (isNaiveLink(server.link)) {
+    if (!desktop) {
+      throw Exception(tr('NaiveProxy доступен на компьютере в режиме системного прокси'));
+    }
+    if (parseNaiveLink(server.link) == null) {
+      throw FormatException(tr('Некорректная ссылка NaiveProxy'));
+    }
+    outbound = {
+      'tag': 'proxy',
+      'protocol': naiveOutboundProtocol,
+      'settings': {'link': server.link},
+    };
   }
-  final parsed = V2ray.parseFromURL(wg == null
+  final parsed = V2ray.parseFromURL(outbound == null
       ? server.link
-      : 'vless://00000000-0000-0000-0000-000000000000@127.0.0.1:1?security=none#wg');
+      : 'vless://00000000-0000-0000-0000-000000000000@127.0.0.1:1?security=none');
   final cfg =
       jsonDecode(parsed.getFullConfiguration()) as Map<String, dynamic>;
-  if (wg != null) {
+  if (outbound != null) {
     cfg['outbounds'] = [
-      wg,
+      outbound,
       ...(cfg['outbounds'] as List).where((o) => !(o is Map && o['tag'] == 'proxy')),
     ];
   }

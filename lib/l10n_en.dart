@@ -1681,4 +1681,15 @@ const kEn = <String, String>{
       'Only IPv4 is protected: IPv6 and system DNS go outside the VPN. Turn on the kill switch in settings to close this path',
   'Режим прокси: защищены браузеры и программы, которые используют системный прокси. Игры и часть приложений идут мимо VPN — для них включите TUN':
       'Proxy mode: browsers and apps that use the system proxy are protected. Games and some apps bypass the VPN; turn on TUN for them',
+  'Компонент NaiveProxy отсутствует. Установите полный пакет Nexus':
+      'NaiveProxy is missing. Install the complete Nexus package',
+  'Некорректная ссылка NaiveProxy': 'Invalid NaiveProxy link',
+  'Не удалось выделить порт для NaiveProxy':
+      'Could not reserve a port for NaiveProxy',
+  'Не удалось запустить NaiveProxy': 'Could not start NaiveProxy',
+  'NaiveProxy доступен на компьютере в режиме системного прокси':
+      'NaiveProxy is available in desktop system proxy mode',
+  'Для NaiveProxy выключите режим TUN': 'Turn off TUN mode to use NaiveProxy',
+  'Для NaiveProxy запустите Nexus без прав администратора':
+      'Run Nexus without administrator privileges to use NaiveProxy',
 };

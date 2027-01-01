@@ -5,7 +5,7 @@ import 'l10n.dart';
 import 'ui/theme.dart';
 
 /// Текущая версия приложения (передаётся сборкой).
-const appVersion = String.fromEnvironment('APP_VERSION', defaultValue: '2.6.2');
+const appVersion = String.fromEnvironment('APP_VERSION', defaultValue: '2.6.3');
 
 /// Сборка из ветки beta (передаётся сборкой).
 const isBetaBuild = String.fromEnvironment('APP_CHANNEL') == 'beta';
@@ -18,6 +18,10 @@ const appVersionLabel = isBetaBuild
 /// Список изменений. Новая версия — сверху, пункты — коротко.
 /// Отсюда же CI берёт текст для описания релиза на GitHub.
 const changelog = <(String, List<String>)>[
+  ('2.6.3', [
+    'Windows, Linux и macOS: добавлен NaiveProxy через HTTPS и QUIC в режиме системного прокси',
+    'Поддерживаются ссылки naive+https:// и naive+quic://, в том числе в подписках, и базовые профили NaiveProxy из sing-box',
+  ]),
   ('2.6.2', [
     'Windows: обновление выбирает установщик и для Nexus, установленного в Program Files или в своей папке',
     'Проверка соединения использует запасной адрес Cloudflare, если основной адрес недоступен',

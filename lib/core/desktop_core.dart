@@ -11,8 +11,10 @@ import '../models.dart';
 import '../platform/win_admin.dart';
 import '../services/config_builder.dart';
 import '../services/net_probe.dart';
+import '../services/naive_profile.dart';
 import '../services/xray_errors.dart';
 import 'desktop_os.dart';
+import 'naive_bridge.dart';
 import 'vpn_core.dart';
 import '../l10n.dart';
 
@@ -30,6 +32,7 @@ class DesktopCore extends VpnCore {
   final _stats = StreamController<ConnStats>.broadcast();
   final List<String> _logs = [];
   Process? _proc;
+  Process? _naive;
   Timer? _watchdog;
   bool _proxySet = false;
   int _lastUp = 0, _lastDown = 0;
@@ -178,7 +181,10 @@ class DesktopCore extends VpnCore {
   Future<void> init() async {
     await os.harden();
     // Убираем «хвосты» после аварийного завершения: старое ядро и прокси.
-    await _killStrayCore();
+    await Future.wait([
+      _killStrayCore(),
+      NaiveBridge.stopOrphans(),
+    ]);
     final marker = File('$_dataDir${_sep}proxy.lock');
     if (marker.existsSync()) {
       await os.proxyRestore(_readSaved(marker));
@@ -190,8 +196,7 @@ class DesktopCore extends VpnCore {
 
   Future<void> _killStrayCore() => os.killStrayCore();
 
-  String _withStats(String config) {
-    final cfg = jsonDecode(config) as Map<String, dynamic>;
+  String _withStats(Map<String, dynamic> cfg) {
     for (final ib in (cfg['inbounds'] as List? ?? [])) {
       if (ib is! Map<String, dynamic>) continue;
       if (ib['tag'] == 'socks-in') ib['port'] = _socksPort;
@@ -283,13 +288,39 @@ class DesktopCore extends VpnCore {
     if (marker.existsSync()) marker.deleteSync();
   }
 
+  void _requireNaiveProxyMode(bool tun) {
+    if (tun) {
+      throw Exception(tr('Для NaiveProxy выключите режим TUN'));
+    }
+    if (Platform.isWindows && WinAdmin.isAdmin) {
+      throw Exception(tr('Для NaiveProxy запустите Nexus без прав администратора'));
+    }
+  }
+
+  Future<Process?> _startNaive(Map<String, dynamic> config) async {
+    final outbounds = NaiveBridge.outbounds(config);
+    if (outbounds.isEmpty) return null;
+    _requireNaiveProxyMode(_tun);
+    return NaiveBridge.attach(
+      outbounds,
+      executable: '$_exeDir$_sep${NaiveBridge.executableName}',
+      dataDirectory: Directory(_dataDir),
+      freePort: _freePort,
+      portOpen: _portOpen,
+    );
+  }
+
   Future<void> _connect({
     required String remark,
     required String config,
     required AppSettings settings,
   }) async {
+    final baseConfig = jsonDecode(config) as Map<String, dynamic>;
+    if (NaiveBridge.outbounds(baseConfig).isNotEmpty) {
+      _requireNaiveProxyMode(settings.windowsTun);
+    }
     try {
-      await _connectInner(remark: remark, config: config, settings: settings);
+      await _connectInner(remark: remark, config: config, settings: settings, baseConfig: baseConfig);
       _ipv6Outside = false;
       return;
     } catch (_) {
@@ -341,11 +372,14 @@ class DesktopCore extends VpnCore {
     required String remark,
     required String config,
     required AppSettings settings,
+    Map<String, dynamic>? baseConfig,
   }) async {
     if (!File(_corePath).existsSync()) {
       throw Exception(tr('Не найдено ядро {0} рядом с программой. Переустановите Nexus из архива целиком.', [kCoreExe]));
     }
     _states.add(ConnState.connecting);
+    _watchdog?.cancel();
+    _watchdog = null;
     // Смена ядра: блокировка трафика (kill switch) остаётся на месте.
     await _stopProcess(keepBlock: true);
     await _applyPendingUpdate();
@@ -407,8 +441,22 @@ class DesktopCore extends VpnCore {
     }
     os.killSwitchWanted =
         _tun && settings.windowsKillSwitch && os.killSwitchSupported;
+    var xrayConfig = config;
+    _exited = false;
     try {
-      final full = _withStats(config);
+      final cfg = baseConfig ?? jsonDecode(config) as Map<String, dynamic>;
+      final sidecar = await _startNaive(cfg);
+      if (sidecar != null) {
+        _naive = sidecar;
+        xrayConfig = jsonEncode(cfg);
+        unawaited(sidecar.exitCode.then((_) {
+          if (identical(_naive, sidecar)) {
+            _exited = true;
+            if (_watchdog != null) unawaited(_tick());
+          }
+        }));
+      }
+      final full = _withStats(cfg);
       final special = _tun ? os.startTun(_tunCore!, full, _assetDir) : null;
       if (special != null) {
         // macOS: ядро от root после окна с паролем администратора.
@@ -431,6 +479,7 @@ class DesktopCore extends VpnCore {
         await started.stdin.close();
       }
     } catch (e) {
+      await _stopProcess(keepBlock: true);
       _states.add(ConnState.disconnected);
       throw Exception(tr('Не удалось запустить ядро: {0}', [e]));
     }
@@ -460,7 +509,7 @@ class DesktopCore extends VpnCore {
     final tries = _tun && !Platform.isWindows && Platform.isMacOS ? 600 : 25;
     for (var i = 0; i < tries && !up && !(gone && i > 2); i++) {
       await Future.delayed(const Duration(milliseconds: 200));
-      up = await _portOpen(_httpPort);
+      up = await _portOpen(_httpPort) && !_exited;
     }
     // Старый файл конфига от прошлых версий — удаляем.
     try {
@@ -470,7 +519,7 @@ class DesktopCore extends VpnCore {
     if (!up) {
       await _stopProcess();
       _states.add(ConnState.disconnected);
-      await _rollbackCore(config);
+      await _rollbackCore(xrayConfig);
       final tail = _logs.reversed.take(3).toList().reversed.join('\n');
       // Сначала — что делать, понятным языком; строки ядра — ниже.
       final hint = explainXrayTail(_logs.reversed.take(15).toList().reversed);
@@ -517,14 +566,13 @@ class DesktopCore extends VpnCore {
       await _killSwitchOff();
     }
 
-    _knownConfig = config;
+    _knownConfig = xrayConfig;
     _lastUp = 0;
     _lastDown = 0;
     _lastStatsAt = null;
     _failedChecks = 0;
     _tickN = 0;
     _blocked = false;
-    _exited = false;
     _watchdog?.cancel();
     _watchdog =
         Timer.periodic(const Duration(seconds: 1), (_) => _tick());
@@ -868,7 +916,10 @@ class DesktopCore extends VpnCore {
 
   Future<void> _stopProcess({bool keepBlock = false}) async {
     final p = _proc;
+    final sidecar = _naive;
     _proc = null;
+    _naive = null;
+    sidecar?.kill();
     if (_tun && !Platform.isWindows) await os.stopTun(keepBlock: keepBlock);
     if (p != null) {
       Process.killPid(p.pid);
@@ -947,7 +998,7 @@ class DesktopCore extends VpnCore {
   Future<T?> viaTunnel<T>(ServerProfile server, String config,
       Future<T> Function(String proxy) fn) async {
     if (!File(_corePath).existsSync()) return null;
-    Process? p;
+    Process? p, sidecar;
     try {
       final port = await _freePort();
       final rnd = math.Random.secure();
@@ -955,6 +1006,7 @@ class DesktopCore extends VpnCore {
           List.generate(16, (_) => rnd.nextInt(36).toRadixString(36)).join();
       final user = token(), pass = token();
       final cfg = jsonDecode(config) as Map<String, dynamic>;
+      sidecar = await _startNaive(cfg);
       cfg['log'] = {'loglevel': 'none'};
       cfg['inbounds'] = [
         {
@@ -992,7 +1044,8 @@ class DesktopCore extends VpnCore {
       if (!up) return null;
       return await fn('$user:$pass@127.0.0.1:$port');
     } finally {
-      if (p != null) Process.killPid(p.pid);
+      p?.kill();
+      sidecar?.kill();
     }
   }
 
@@ -1015,6 +1068,7 @@ class DesktopCore extends VpnCore {
       final iface = _tun ? await _physicalInterface() : null;
       for (var i = 0; i < servers.length; i++) {
         final s = servers[i];
+        if (isNaiveLink(s.link)) continue;
         Map<String, dynamic> cfg;
         try {
           cfg = jsonDecode(config(s)) as Map<String, dynamic>;
@@ -1108,6 +1162,15 @@ class DesktopCore extends VpnCore {
   /// Hysteria2 (UDP), где простой TCP-пинг показывает ерунду.
   @override
   Future<int> ping(ServerProfile server, String config) async {
+    if (isNaiveLink(server.link)) {
+      try {
+        return await viaTunnel<int>(
+          server, config, (proxy) => NetProbe.proxyDelay(proxy, warm: true),
+        ) ?? -1;
+      } catch (_) {
+        return -1;
+      }
+    }
     if (!File(_corePath).existsSync()) return tcpPing(server.host, server.port);
     Process? p;
     String? failReason;

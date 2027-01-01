@@ -286,6 +286,24 @@ String? _singBoxOne(Map<String, dynamic> o) {
   }
 
   switch (type) {
+    case 'naive':
+      if (server == null ||
+          port == null ||
+          tls['enabled'] == false ||
+          tls['insecure'] == true ||
+          (tls['server_name'] != null && tls['server_name'] != server) ||
+          tls['certificate'] != null ||
+          tls['certificate_path'] != null ||
+          _m(o['extra_headers']).isNotEmpty) {
+        return null;
+      }
+      final scheme = o['quic'] == true ? 'naive+quic' : 'naive+https';
+      final username = _s(o['username']);
+      final password = _s(o['password']);
+      final auth = username == null || username.isEmpty
+          ? ''
+          : '${Uri.encodeComponent(username)}:${Uri.encodeComponent(password ?? '')}@';
+      return '$scheme://$auth${_host(server)}:$port#${_name(o['tag'])}';
     case 'vless':
       if (server == null || port == null) return null;
       return _link('vless', '${o['uuid']}', server, port,

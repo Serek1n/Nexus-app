@@ -109,9 +109,13 @@ jobs:
           set -o pipefail
           # Предупреждения останавливают сборку; подсказки стиля (info) — нет.
           flutter analyze --no-fatal-infos 2>&1 | tee analyze.log
+      - name: NaiveProxy для интеграционного теста
+        run: python3 tool/fetch_naive.py linux-x64 "${{ runner.temp }}/naive"
+
       - name: Тесты
         env:
           XRAY_CONFIG_DIR: ${{ runner.temp }}/xray-configs
+          NEXUS_NAIVE_TEST_EXE: ${{ runner.temp }}/naive/nexus-naive
         run: |
           set -o pipefail
           flutter test 2>&1 | tee test.log
@@ -479,6 +483,8 @@ jobs:
         run: |
           $rel = "build\windows\x64\runner\Release"
           # xray\ скачан и проверен до сборки (шаг «Ядро Xray»).
+          python tool/fetch_naive.py win-x64 "$rel"
+          if ($LASTEXITCODE -ne 0) { throw "NaiveProxy не удалось подготовить" }
           Copy-Item xray\xray.exe "$rel\nexus-core.exe"
           # Драйвер виртуальной сетевой карты для режима TUN (идёт в архиве Xray).
           Copy-Item xray\wintun.dll "$rel\wintun.dll"
@@ -637,6 +643,7 @@ jobs:
         run: |
           set -e
           B=build/linux/x64/release/bundle
+          python3 tool/fetch_naive.py linux-x64 "$B"
           install -m 755 xray/xray "$B/nexus-core"
           [ -f nexus-blocked.dat ] && cp nexus-blocked.dat "$B/"
           for g in geoip.dat geosite.dat; do
@@ -845,8 +852,13 @@ jobs:
         run: |
           set -e
           APP=build/macos/Build/Products/Release/Nexus.app
+          python3 tool/fetch_naive.py mac-x64-x64 naive-x64
+          python3 tool/fetch_naive.py mac-arm64-arm64 naive-arm64
+          lipo -create -output "$APP/Contents/MacOS/nexus-naive" naive-x64/nexus-naive naive-arm64/nexus-naive
+          chmod 755 "$APP/Contents/MacOS/nexus-naive"
           cp nexus-core "$APP/Contents/MacOS/nexus-core"
           R="$APP/Contents/Resources"
+          cp naive-x64/LICENSE-NaiveProxy.txt "$R/"
           [ -f nexus-blocked.dat ] && cp nexus-blocked.dat "$R/"
           for g in geoip.dat geosite.dat; do
             curl -fsSL --retry 4 --retry-all-errors --retry-delay 5 -o "$R/$g" "$GEO_URL/$g"
@@ -861,6 +873,7 @@ jobs:
           if [ -n "$IDENT" ]; then OPTS="--options runtime --timestamp --sign $IDENT"; else OPTS="--sign -"; fi
           find "$APP/Contents/Frameworks" -maxdepth 1 \( -name "*.framework" -o -name "*.dylib" \) -print0 |
             xargs -0 -I{} codesign --force $OPTS {}
+          codesign --force $OPTS "$APP/Contents/MacOS/nexus-naive"
           codesign --force $OPTS --entitlements "$ENT" "$APP"
           [ "$(shasum -a 256 "$APP/Contents/MacOS/nexus-core" | cut -d' ' -f1)" = "$CORE_SHA256" ] || { echo "Ядро изменилось при подписи"; exit 1; }
           codesign --verify --deep --strict "$APP"

@@ -31,6 +31,7 @@ import '../platform/keyring_box.dart';
 import '../platform/win_dpapi.dart';
 import '../services/config_builder.dart';
 import '../services/net_probe.dart';
+import '../services/naive_profile.dart';
 import '../services/ru_apps.dart';
 import '../services/subscription_service.dart';
 import '../services/traffic_log.dart';
@@ -1455,13 +1456,15 @@ class AppState extends ChangeNotifier {
     if (s == null) return const [];
     final excluded = settings.autoExclude.toSet();
     final profile = pickProfile;
+    final allowNaive = isDesktop && !settings.windowsTun;
     // Оценка учитывает историю и профиль выбора. Считаем её один раз
     // на сервер, чтобы сортировка не пересчитывала историю на каждом сравнении.
     final ranked = [
       for (final server in servers)
         if (server.subscriptionId == s.subscriptionId &&
             (server.ping == null || server.ping! > 0) &&
-            !excluded.contains(server.aliasKey))
+            !excluded.contains(server.aliasKey) &&
+            (allowNaive || !isNaiveLink(server.link)))
           (server, scoreServer(server, serverBook.byKey[server.aliasKey], profile).total),
     ]..sort((a, b) => b.$2.compareTo(a.$2));
     final pool = [for (final (server, _) in ranked.take(isDesktop ? 10 : 6)) server];
