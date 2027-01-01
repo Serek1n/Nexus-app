@@ -257,12 +257,15 @@ jobs:
 
           # Проверяем, что API совпадает с тем, что ждёт плагин.
           mkdir -p chk && unzip -o -q libv2ray.aar classes.jar -d chk
-          for m in useProtector setProtectorServer newCoreController initCoreEnv measureOutboundDelay checkVersionX; do
-            javap -cp chk/classes.jar libv2ray.Libv2ray | grep -q " $m(" || { echo "Нет метода $m"; exit 1; }
+          javap -cp chk/classes.jar libv2ray.Libv2ray > chk/lib-api.txt
+          javap -cp chk/classes.jar libv2ray.CoreController > chk/controller-api.txt
+          for m in useProtector setProtectorServer newCoreController initCoreEnv checkVersionX; do
+            grep -q " $m(" chk/lib-api.txt || { echo "Нет метода $m"; exit 1; }
           done
-          for m in startLoop stopLoop queryAllOutboundTrafficStats measureDelay; do
-            javap -cp chk/classes.jar libv2ray.CoreController | grep -q " $m(" || { echo "Нет метода $m"; exit 1; }
+          for m in startLoop stopLoop queryAllOutboundTrafficStats; do
+            grep -q " $m(" chk/controller-api.txt || { echo "Нет метода $m"; exit 1; }
           done
+          python3 ../tool/patch_plugin.py --delay-api chk/lib-api.txt chk/controller-api.txt
 
           # Подменяем ядро в плагине flutter_v2ray_client.
           PLUGIN=$(python3 -c "

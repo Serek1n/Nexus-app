@@ -362,6 +362,51 @@ def verify(base: pathlib.Path) -> list[str]:
     return missing
 
 
+def adapt_delay_calls(src: str, lib_api: str, controller_api: str) -> str:
+    """Согласовать вызовы задержки с Java API собранного AAR."""
+    signatures = (
+        (controller_api, 'measureDelay', 'java.lang.String', (
+            'coreController.measureDelay(AppConfigs.DELAY_URL',
+        )),
+        (lib_api, 'measureOutboundDelay', 'java.lang.String, java.lang.String', (
+            'Libv2ray.measureOutboundDelay(config_json.toString(), url',
+            'Libv2ray.measureOutboundDelay(sanitized, url',
+        )),
+    )
+    for api, method, params, calls in signatures:
+        if f' {method}({params}, long)' in api:
+            use_timeout = True
+        elif f' {method}({params})' in api:
+            use_timeout = False
+        else:
+            raise ValueError(f'Неизвестная сигнатура {method} в AAR')
+        for call in calls:
+            old, new = f'{call})', f'{call}, 8L)'
+            if src.count(old) + src.count(new) != 1:
+                raise ValueError(f'Не найден ожидаемый вызов {call})')
+            src = src.replace(old, new) if use_timeout else src.replace(new, old)
+    return src
+
+
+def patch_delay_api(lib_api: pathlib.Path, controller_api: pathlib.Path) -> int:
+    f = plugin_dir() / (
+        'android/src/main/java/dev/amirzr/flutter_v2ray_client/'
+        'v2ray/core/V2rayCoreManager.java'
+    )
+    try:
+        changed = adapt_delay_calls(
+            f.read_text(encoding='utf-8'),
+            lib_api.read_text(encoding='utf-8'),
+            controller_api.read_text(encoding='utf-8'),
+        )
+    except ValueError as e:
+        print(e, file=sys.stderr)
+        return 1
+    f.write_text(changed, encoding='utf-8')
+    print('V2rayCoreManager.java: вызовы замера задержки соответствуют AAR')
+    return 0
+
+
 def main() -> int:
     base = plugin_dir() / 'android/src/main/java/dev/amirzr/flutter_v2ray_client'
     total = 0
@@ -406,4 +451,6 @@ def main() -> int:
 
 
 if __name__ == '__main__':
+    if len(sys.argv) == 4 and sys.argv[1] == '--delay-api':
+        sys.exit(patch_delay_api(pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3])))
     sys.exit(main())
